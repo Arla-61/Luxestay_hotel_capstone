@@ -128,3 +128,35 @@ The path used:
 
 <img width="481" height="398" alt="Path" src="https://github.com/user-attachments/assets/459b1f0d-2bd1-4165-ad2f-d9c0ed1d2f38" />
 
+
+## Enterprise Manager Express 
+
+I have set the port inside my PDB using this codes:
+
+ALTER SESSION SET CONTAINER = mon_20252sen280_arlene_luxe_db;
+SHOW CON_NAME;
+
+EXEC DBMS_XDB_CONFIG.SETHTTPSPORT(5580);
+
+SELECT DBMS_XDB_CONFIG.GETHTTPSPORT AS https_port FROM dual;
+
+
+ I got this outout:
+
+ <img width="478" height="421" alt="PORT" src="https://github.com/user-attachments/assets/6debfec2-2b35-4882-9b95-73631eac217d" />
+<img width="479" height="420" alt="pdb name and port" src="https://github.com/user-attachments/assets/c2720892-154c-4129-97be-0116cce5f0a8" />
+
+
+After I opened my browser using this link: https://localhost:5580/em
+Entered my names and password which are : arlene_admin / arlene  As setted Earlier
+and I got to the EM Expert as shown in the picture below:
+
+<img width="959" height="479" alt="OEM Dashboard" src="https://github.com/user-attachments/assets/c1d791b8-14a0-45b8-a745-13120557adc8" />
+
+
+After I checked the tablespaces page and got this results:
+
+<img width="958" height="421" alt="OEM Tablespaces" src="https://github.com/user-attachments/assets/be2ad77c-1639-42b9-b6ba-e087f9986131" />
+
+
+  

@@ -1,7 +1,6 @@
 
-<img width="554" height="323" alt="Tables 4 validated" src="https://github.com/user-attachments/assets/0841678a-86fd-498a-abfd-61482fe2edea" /># Luxestay_hotel_capstone
+# Luxestay_hotel_capstone
 Capstone: Luxestay_Hotel
-
 
 Names: CYUZUZO Arlene
 SID: 20252SEN280
@@ -250,5 +249,14 @@ The output:
 
 
 <img width="951" height="356" alt="Booking overview" src="https://github.com/user-attachments/assets/905b6402-cd54-4e58-9620-829389959f6b" />
+
+## Staging loads
+
+Creating staging rows I got this:
+
+
+
+
+
 
 

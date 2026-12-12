@@ -1,4 +1,5 @@
-# Luxestay_hotel_capstone
+
+<img width="554" height="323" alt="Tables 4 validated" src="https://github.com/user-attachments/assets/0841678a-86fd-498a-abfd-61482fe2edea" /># Luxestay_hotel_capstone
 Capstone: Luxestay_Hotel
 
 
@@ -154,9 +155,100 @@ and I got to the EM Expert as shown in the picture below:
 <img width="959" height="479" alt="OEM Dashboard" src="https://github.com/user-attachments/assets/c1d791b8-14a0-45b8-a745-13120557adc8" />
 
 
+
 After I checked the tablespaces page and got this results:
 
 <img width="958" height="421" alt="OEM Tablespaces" src="https://github.com/user-attachments/assets/be2ad77c-1639-42b9-b6ba-e087f9986131" />
 
 
-  
+
+## Phrase IV - Tables , Data loading and validation
+
+## The ERD Diagram used and source file used
+
+The ERD used is :
+
+<img width="2380" height="1610" alt="erd" src="https://github.com/user-attachments/assets/b8546f33-e845-4ddb-90a7-ae397f642aee" />
+
+And the Data dictionary used is :
+
+[Data Dictionary.docx](https://github.com/user-attachments/files/36269718/Data.Dictionary.docx)
+
+## Constraints , Index and Views
+
+Firstly the tables were created successfully and then we made constraints this codes:
+
+COLUMN constraint_name FORMAT A48
+COLUMN table_name FORMAT A22
+SELECT constraint_name, constraint_type, table_name, status, validated
+FROM user_constraints
+ORDER BY table_name, constraint_type, constraint_name;
+
+bellow where the output :
+<img width="628" height="319" alt="Tables 2 validated" src="https://github.com/user-attachments/assets/6448b722-8b5c-4189-b34b-3cc3b10eaf36" />
+
+<img width="956" height="490" alt="Tables 1 Enabled" src="https://github.com/user-attachments/assets/a6084aa8-3972-42ea-945d-0417cc7b5392" />
+
+<img width="599" height="322" alt="Tables 3 validated" src="https://github.com/user-attachments/assets/17f3a0a9-df07-4c3e-ad0d-a219ea74eae4" />
+
+<img width="554" height="323" alt="Tables 4 validated" src="https://github.com/user-attachments/assets/f2f0e5db-82d5-4c14-8c39-b8dcd5244360" />
+
+<img width="541" height="328" alt="Tables 5 validated" src="https://github.com/user-attachments/assets/bc5113dd-3222-4891-a5af-e3c64b98131f" />
+
+<img width="764" height="323" alt="Tables 7 Enabled" src="https://github.com/user-attachments/assets/cd216bf4-ddc9-4475-bf93-6707233379e8" />
+
+<img width="566" height="320" alt="Tables 6 Validated" src="https://github.com/user-attachments/assets/551e7dde-b9d2-45be-87b7-2937e0740949" />
+
+Now we see if we have any constraints which has system given names by using this codes :
+
+SELECT table_name, constraint_name FROM user_constraints WHERE constraint_name LIKE 'SYS\_C%' ESCAPE '\';
+
+The output where :
+
+<img width="347" height="133" alt="no unnonymous tables" src="https://github.com/user-attachments/assets/c9a04abc-eca5-43c2-a523-e08dbbe182d6" />
+
+
+## Index 
+
+Expect Index:
+
+<img width="769" height="407" alt="Expect Index" src="https://github.com/user-attachments/assets/951c3cae-4f30-48dd-9bea-c42e172ccfe0" />
+
+ Expect tables :
+
+ <img width="770" height="409" alt="Expecte tables" src="https://github.com/user-attachments/assets/f19076ce-e4b0-400c-9db4-8831ae22bba3" />
+
+Index list :
+
+<img width="770" height="405" alt="Index list" src="https://github.com/user-attachments/assets/78ca0b6e-5b8e-45d5-9fc0-ebf0736bec0f" />
+
+ ## Views 
+
+The Booking details are seen using this codes :
+
+SELECT * FROM vw_booking_details ORDER BY booking_id FETCH FIRST 10 ROWS ONLY;
+
+The Output were:
+
+<img width="947" height="403" alt="Booking details 1" src="https://github.com/user-attachments/assets/aa0ebce8-2601-49af-83ce-afc646b8ffe1" />
+
+<img width="941" height="407" alt="Booking details 2" src="https://github.com/user-attachments/assets/f4f992d6-5094-47b5-9c5e-a090193c6625" />
+
+To see monthly revenue we used this codes:
+
+SELECT * FROM vw_monthly_revenue ORDER BY hotel_name, calendar_year, month_number FETCH FIRST 15 ROWS ONLY;
+
+The output were:
+
+<img width="951" height="408" alt="Monthly revenue" src="https://github.com/user-attachments/assets/0a0b5bc1-60b6-468a-b83f-980a5d2eabf6" />
+
+The Booking overview:
+
+SELECT * FROM vw_booking_overview_ro ORDER BY booking_id FETCH FIRST 10 ROWS ONLY
+
+The output:
+
+
+<img width="951" height="356" alt="Booking overview" src="https://github.com/user-attachments/assets/905b6402-cd54-4e58-9620-829389959f6b" />
+
+

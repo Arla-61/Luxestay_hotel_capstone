@@ -3,9 +3,7 @@
 Capstone: Luxestay_Hotel
 
 Names: CYUZUZO Arlene
-SID: 20252SEN280<img width="472" height="210" alt="Staging rows" src="https://github.com/user-attachments/assets/d2de7cdc-6a1a-477d-acb2-a3557eee5179" />
-<img width="472" height="210" alt="Staging rows" src="https://github.com/user-attachments/assets/7466288d-fe5f-495f-a744-4226094e9bcd" />
-
+SID: 20252SEN280
 Project Name: Luxestay Hotel
 
 ## Creating a Pluggable Database(PDB)
@@ -275,7 +273,6 @@ Creating staging rows I got this:
 
 
 After Trim we had this rows:
-
 
 
 

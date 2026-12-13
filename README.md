@@ -3,7 +3,9 @@
 Capstone: Luxestay_Hotel
 
 Names: CYUZUZO Arlene
-SID: 20252SEN280
+SID: 20252SEN280<img width="472" height="210" alt="Staging rows" src="https://github.com/user-attachments/assets/d2de7cdc-6a1a-477d-acb2-a3557eee5179" />
+<img width="472" height="210" alt="Staging rows" src="https://github.com/user-attachments/assets/7466288d-fe5f-495f-a744-4226094e9bcd" />
+
 Project Name: Luxestay Hotel
 
 ## Creating a Pluggable Database(PDB)
@@ -173,6 +175,13 @@ And the Data dictionary used is :
 
 [Data Dictionary.docx](https://github.com/user-attachments/files/36269718/Data.Dictionary.docx)
 
+
+We used a sample of 1000 raw Data which is:
+
+
+[hotel_bookings_sample.csv](https://github.com/user-attachments/files/36291481/hotel_bookings_sample.csv)
+
+
 ## Constraints , Index and Views
 
 Firstly the tables were created successfully and then we made constraints this codes:
@@ -252,11 +261,152 @@ The output:
 
 ## Staging loads
 
+
+I have to first show the imported data before any staging loads:
+
+<img width="671" height="502" alt="Proof of imported data" src="https://github.com/user-attachments/assets/c770a8de-8ff3-431a-81d5-8fb4650f817f" />
+
+
 Creating staging rows I got this:
 
 
 
+<img width="472" height="210" alt="Staging rows" src="https://github.com/user-attachments/assets/fe09a796-2f65-4969-9476-654a130fabfb" />
+
+
+After Trim we had this rows:
 
 
 
 
+<img width="479" height="293" alt="proof of row after trim" src="https://github.com/user-attachments/assets/04c14007-d7cf-4bfe-863d-861cf17247f6" />
+
+
+
+All rollback:
+
+
+
+<img width="499" height="358" alt="Proof of all rollback" src="https://github.com/user-attachments/assets/a5eb0891-b3dc-4591-9634-7a09e1077572" />
+
+
+
+
+
+Count of booking and Staging tables:
+
+
+<img width="476" height="379" alt="Proof of count of booking and others" src="https://github.com/user-attachments/assets/ea0110f3-9d04-44ce-9f54-162ae264e2f1" />
+
+
+
+Staging VS Other tables:
+
+
+
+<img width="473" height="356" alt="Proof of staging vs tables" src="https://github.com/user-attachments/assets/c9420ded-b63c-495a-a808-c7367d46c2f7" />
+
+
+
+All Tables with staging:
+
+
+
+<img width="790" height="398" alt="Row counts" src="https://github.com/user-attachments/assets/c4277c4a-bd05-4a09-924b-6ebf3eab9e69" />
+
+
+
+
+Joins works:
+
+
+
+<img width="497" height="400" alt="Joins works" src="https://github.com/user-attachments/assets/966b369c-514b-4a83-a98c-708515f832b3" />
+
+
+Junction table to both parents:
+
+
+<img width="510" height="355" alt="Junction table to both parents" src="https://github.com/user-attachments/assets/348499dd-465c-43f1-9936-dc5784313172" />
+
+
+
+check for orphane those who don't have parents:
+
+
+
+<img width="500" height="405" alt="Orphane check" src="https://github.com/user-attachments/assets/be1f421f-5715-4bfb-a205-84530da231f4" />
+
+
+TO see The countries we have:
+
+
+
+<img width="482" height="398" alt="Country codes" src="https://github.com/user-attachments/assets/e5a9c5e6-801a-420c-a961-3db5abf31755" />
+
+
+
+Check for unknown countries:
+
+
+<img width="490" height="376" alt="Unkown country" src="https://github.com/user-attachments/assets/4c86b07c-7edc-4244-9dc3-af7d4dba7ea0" />
+
+
+
+Scalar subqueries:
+
+
+<img width="496" height="373" alt="Scalar subquery" src="https://github.com/user-attachments/assets/a355a39f-4725-478f-9f56-794a42edea22" />
+
+
+
+Check for Lead Time:
+
+
+<img width="500" height="418" alt="Lead time " src="https://github.com/user-attachments/assets/372f44f7-2cf9-4ae9-91b8-db620bc7d5f2" />
+
+
+
+We are going to see error that likely to occur and this will help us know if our program is able to detect error:
+
+Error when Agent already Exist:
+
+
+
+<img width="497" height="378" alt="Error agent already exist" src="https://github.com/user-attachments/assets/a021a7c4-3219-4bb6-aa89-70bf688024d3" />
+
+
+Error of duplication:
+
+
+<img width="497" height="396" alt="Error duplication already exist" src="https://github.com/user-attachments/assets/9aad0b92-44d5-4b07-aae3-a8d34c5be50c" />
+
+
+Error Of FK which doesn't exist
+
+
+<img width="491" height="394" alt="Error FK doesn&#39;t exist" src="https://github.com/user-attachments/assets/4693f4f0-7c51-41c5-9091-83a06560c412" />
+
+
+Error of Hotel name which already exist:
+
+
+<img width="499" height="382" alt="Error hotel name already exist" src="https://github.com/user-attachments/assets/df04ab6b-1d2f-4107-9f56-0d70e81daeef" />
+
+
+Error of NULL of hotel name:
+
+<img width="498" height="390" alt="Error Hotel name is null" src="https://github.com/user-attachments/assets/1052dc0c-b662-422e-abcd-72ea8bced8db" />
+
+
+Error of entering negative price:
+
+
+<img width="502" height="386" alt="Error -ive price" src="https://github.com/user-attachments/assets/1b37dbe1-29f9-4321-87ce-477f59404866" />
+
+
+
+Error of Unknown Customer Type:
+
+
+<img width="502" height="415" alt="Error unkown customer type" src="https://github.com/user-attachments/assets/02a676e0-2dd5-4506-8270-f26e2a267819" />

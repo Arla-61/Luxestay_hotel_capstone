@@ -466,7 +466,7 @@ To change a rule, edit one constant and recompile; no procedure needs editing.
 | `VALUE_ERROR` / ORA-01722 | Wrong data type passed | `-20006` *Invalid value supplied* |
 | `TOO_MANY_ROWS` | A lookup finds two rows | `-20006` *Lookup is not unique* |
 
-User-defined exceptions (declared in the package, raised with `RAISE_APPLICATION_ERROR`):
+User-defined exceptions (declared in pkg_luxestay_const, raised with RAISE_APPLICATION_ERROR):
 
 | Exception | Code | Raised when |
 | --- | --- | --- |

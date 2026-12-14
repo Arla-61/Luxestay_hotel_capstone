@@ -408,3 +408,123 @@ Error of Unknown Customer Type:
 
 
 <img width="502" height="415" alt="Error unkown customer type" src="https://github.com/user-attachments/assets/02a676e0-2dd5-4506-8270-f26e2a267819" />
+
+
+
+
+## Phase V: PL/SQL Development (design answers)
+
+Let's First answer the Design questions Design question
+
+### 1. Which business problem does each procedure and function solve, and why should that logic live in the database?
+
+| Subprogram | Business problem it solves |
+| --- | --- |
+| `create_booking` | Records a new reservation: one `booking` row plus its three `booking_occupancy` rows (adults, children, babies), with valid lookups and dates |
+| `cancel_booking` | Cancels a reservation that has not started, so it stops counting as revenue |
+| `check_in_booking` | Marks the guest as arrived and confirms the room type assigned (it may differ from the one reserved) |
+| `prc_adjust_adr` | Applies an approved discount to a booking's rate, within a limit, so prices are never edited freely |
+| `prc_flag_no_shows` | Finds `Booked` reservations whose arrival date has passed and marks them `No-Show`, so no-shows are tracked (a problem named in the proposal) |
+| `fn_total_nights` | One shared calculation of stay length, used by revenue, cost and validation |
+| `fn_booking_cost` | One shared calculation of what a booking is worth (`adr` x nights), used by views and reports |
+| `fn_is_valid_stay` | One shared rule for what counts as an acceptable stay |
+| `fn_get_hotel_id` | Lets callers use a hotel *name* instead of knowing internal IDs |
+| `fn_loyalty_tier` | Turns a guest's history into a membership level (first step of the proposal's VIP loyalty feature) |
+
+**Why in the database:** the rules run next to the data, so every user and every future application (the Phase VII tool, a report, a script) gets the same result. The two-table insert in `create_booking` runs as one unit on the server with no network round trips, and a bug fixed once is fixed everywhere. Putting the rules in each application would let them drift apart. The constraints from Phase IV protect the data; these subprograms protect the *process*.
+
+### 2. How will the code keep working if a column's data type or size changes?
+
+- Parameters and variables are anchored to the columns with `%TYPE`, for example `p_adr IN booking.adr%TYPE` and `v_status_id reservation_status.status_id%TYPE`. If `adr` becomes `NUMBER(10,2)`, the code recompiles itself with the new type.
+- Records use `%ROWTYPE` and cursor `%ROWTYPE`, never a list of separate variables matched by position.
+- `INSERT` statements always name their columns, and no code uses `SELECT *` into variables, so adding a column does not break anything.
+- No size is typed in the code (for example no `VARCHAR2(30)` for a hotel name).
+
+### 3. Which values might change, and how are they kept out of the code?
+
+| Value | Where it lives |
+| --- | --- |
+| Status names (`Booked`, `Canceled`, `No-Show`, `Checked-In`) | Constants in `pkg_luxestay_const` (`c_status_booked`, and so on) |
+| Loyalty thresholds (Silver from 2, Gold from 5, Platinum from 10 earlier stays) | Constants `c_silver_min`, `c_gold_min`, `c_platinum_min` |
+| Stay limits (minimum 1 night, maximum 30 nights, earliest valid date 2015-01-01) | Constants `c_min_nights`, `c_max_nights`, `c_earliest_date` |
+| Maximum discount (50 percent) | Constant `c_max_discount_pct` |
+| Bulk fetch size (100 rows) | Constant `c_bulk_limit` |
+| Guest category names (`Adult`, `Child`, `Baby`) | Read from `guest_category`, never typed in logic |
+| Hotel, segment, channel and similar names | Looked up in the lookup tables by name |
+
+To change a rule, edit one constant and recompile; no procedure needs editing.
+
+### 4. Which Oracle errors can each subprogram raise, and how are they turned into clear messages?
+
+| Oracle error | Cause | Message the user sees |
+| --- | --- | --- |
+| `NO_DATA_FOUND` (ORA-01403) | Booking, hotel or lookup value does not exist | `-20002` *Booking 99999 was not found* or `-20004` *Unknown value 'XYZ' for hotel* |
+| `DUP_VAL_ON_INDEX` (ORA-00001) | Booking number already exists | `-20006` *This booking already exists* |
+| ORA-02291 (parent key not found) | A foreign key points to a missing row | `-20004` *A referenced record does not exist* |
+| ORA-02290 (check violated) | For example a negative price | `-20006` *A value breaks a business rule* |
+| ORA-01400 (NULL in NOT NULL) | A required parameter is NULL | `-20006` *A required value is missing* |
+| `VALUE_ERROR` / ORA-01722 | Wrong data type passed | `-20006` *Invalid value supplied* |
+| `TOO_MANY_ROWS` | A lookup finds two rows | `-20006` *Lookup is not unique* |
+
+User-defined exceptions (declared in the package, raised with `RAISE_APPLICATION_ERROR`):
+
+| Exception | Code | Raised when |
+| --- | --- | --- |
+| `e_invalid_stay` | -20001 | Dates or nights fail `fn_is_valid_stay` |
+| `e_booking_not_found` | -20002 | The booking number does not exist |
+| `e_invalid_status` | -20003 | The status does not allow the action (for example checking in a cancelled booking) |
+| `e_unknown_lookup` | -20004 | A name has no match in a lookup table |
+| `e_invalid_discount` | -20005 | Discount is below 0 or above `c_max_discount_pct` |
+| `e_unexpected` | -20006 | Any other error, with the original message appended |
+
+Every subprogram has an `EXCEPTION` block, and unexpected errors end with `ROLLBACK TO` its savepoint before the error is re-raised.
+
+### 5. Where should each COMMIT happen?
+
+**In the calling program, not inside the procedures.** A procedure does not know whether it is one step of a larger task. If `create_booking` committed itself, a caller who then failed on the next step could not undo it. The caller (test script or application) decides when the whole unit is complete, then runs `COMMIT` or `ROLLBACK`. Inside `create_booking` I use a `SAVEPOINT` so a failure after the booking row is inserted but before the occupancy rows are finished removes both rows. The same applies to `prc_flag_no_shows`: the caller commits after the batch.
+
+### 6. What does each window-function result tell the business, and what decision could follow?
+
+| # | Query | Business question | Decision it supports |
+| --- | --- | --- | --- |
+| 1 | `RANK() OVER (PARTITION BY year ORDER BY revenue DESC)` | Which hotel earns the most revenue each year? | Where to invest in marketing or renovation |
+| 2 | `LAG(revenue) OVER (PARTITION BY hotel ORDER BY month)` | How does revenue change month over month? | Spot falling months and plan promotions |
+| 3 | `SUM(bookings) OVER (PARTITION BY hotel ORDER BY month)` | What is the running total of bookings per hotel? | Track progress toward booking targets |
+| 4 | `ROW_NUMBER() OVER (PARTITION BY segment ORDER BY adr DESC)` | Which are the 3 highest-priced bookings in each market segment? | Identify premium segments and VIP candidates |
+| 5 | `NTILE(4) OVER (ORDER BY lead_time_days)` | How do cancellation rates differ across lead-time quartiles? | Set stricter deposit rules for long-lead bookings |
+
+Each query will be saved with its business question as a comment and its result explained underneath.
+
+### 7. How will I prove every object compiled without errors?
+
+After creating the objects I will run, and screenshot with the PDB name visible:
+
+1. `SHOW ERRORS` after each `CREATE`, which must print nothing.
+2. `SELECT object_name, object_type, status FROM user_objects WHERE object_type IN ('FUNCTION','PROCEDURE','PACKAGE','PACKAGE BODY')`, where every status must be `VALID`.
+3. `SELECT * FROM user_errors`, which must return **no rows**.
+
+### 8. Naming convention, and why it matters
+
+| Item | Convention | Example |
+| --- | --- | --- |
+| Procedure (standalone) | `prc_<verb>_<noun>` | `prc_flag_no_shows` |
+| Function (standalone) | `fn_<what_it_returns>` | `fn_booking_cost` |
+| Package | `pkg_luxestay_<area>` | `pkg_luxestay_booking` |
+| Procedures and functions inside a package | `<verb>_<noun>`, no prefix | `create_booking` |
+| Parameters | `p_` prefix | `p_booking_id` |
+| Local variables | `v_` prefix | `v_status_id` |
+| Constants | `c_` prefix | `c_max_nights` |
+| Cursors | `cur_` prefix | `cur_no_show_candidates` |
+| Exceptions | `e_` prefix | `e_booking_not_found` |
+| Collections and records | `t_` / `r_` prefix | `t_booking_ids` |
+
+A convention lets anyone tell at a glance whether a name is a parameter, a variable or a column, which avoids the bug where a variable has the same name as a column. It also makes the code readable for the instructor and for me when I return to it.
+
+## Testing approach
+
+Every procedure and function gets at least one **normal**, one **edge** and one **invalid** test. Each test is recorded in this format so expected and actual results can be compared:
+
+| Test ID | Subprogram | Input | Expected result | Actual result | Pass? |
+| --- | --- | --- | --- | --- | --- |
+
+Edge cases sit on the rule boundaries: 1 night and 30 nights (valid) against 0 and 31 (invalid); discount 0 and 50 (valid) against -1 and 51 (invalid); a guest with exactly 2, 5 and 10 earlier stays (tier changes). Invalid tests check that each user-defined error is raised with its message. Rollback is proven by counting `booking` and `booking_occupancy` rows before and after a deliberately failing `create_booking`, which must be identical.

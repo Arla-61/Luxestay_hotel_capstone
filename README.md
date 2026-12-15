@@ -1756,3 +1756,79 @@ ORDER BY audit_id;
 The output where:
 
 <img width="809" height="454" alt="image" src="https://github.com/user-attachments/assets/8754f1e0-85dc-4ae2-926d-6403736c3516" />
+
+## Creating Security roles users
+
+
+I used this codes:
+
+
+CREATE ROLE r_luxe_employee;
+CREATE ROLE r_luxe_viewer;
+
+This is the output:
+
+
+
+
+
+
+-- Employee role: read data + execute the business procedures and functions
+
+GRANT SELECT ON hotel TO r_luxe_employee;
+GRANT SELECT ON calendar_date TO r_luxe_employee;
+GRANT SELECT ON meal_plan TO r_luxe_employee;
+GRANT SELECT ON market_segment TO r_luxe_employee;
+GRANT SELECT ON distribution_channel TO r_luxe_employee;
+GRANT SELECT ON customer_type TO r_luxe_employee;
+GRANT SELECT ON deposit_type TO r_luxe_employee;
+GRANT SELECT ON reservation_status TO r_luxe_employee;
+GRANT SELECT ON room_type TO r_luxe_employee;
+GRANT SELECT ON country TO r_luxe_employee;
+GRANT SELECT ON agent TO r_luxe_employee;
+GRANT SELECT ON company TO r_luxe_employee;
+GRANT SELECT ON guest_category TO r_luxe_employee;
+GRANT SELECT ON booking TO r_luxe_employee;
+GRANT SELECT ON booking_occupancy TO r_luxe_employee;
+GRANT SELECT ON holidays TO r_luxe_employee;
+GRANT SELECT ON vw_booking_details TO r_luxe_employee;
+GRANT SELECT ON vw_monthly_revenue TO r_luxe_employee;
+GRANT SELECT ON vw_booking_overview_ro TO r_luxe_employee;
+GRANT SELECT ON vw_upcoming_holidays TO r_luxe_employee;
+GRANT EXECUTE ON pkg_luxestay_booking TO r_luxe_employee;
+GRANT EXECUTE ON prc_adjust_adr TO r_luxe_employee;
+GRANT EXECUTE ON prc_flag_no_shows TO r_luxe_employee;
+GRANT EXECUTE ON fn_total_nights TO r_luxe_employee;
+GRANT EXECUTE ON fn_booking_cost TO r_luxe_employee;
+GRANT EXECUTE ON fn_is_valid_stay TO r_luxe_employee;
+GRANT EXECUTE ON fn_get_hotel_id TO r_luxe_employee;
+GRANT EXECUTE ON fn_loyalty_tier TO r_luxe_employee;
+GRANT EXECUTE ON fn_day_status TO r_luxe_employee;
+
+-- Viewer
+ role: only the protected read-only views (no prices, no base tables)
+GRANT SELECT ON vw_booking_overview_ro TO r_luxe_viewer;
+GRANT SELECT ON vw_upcoming_holidays   TO r_luxe_viewer;
+
+-- NOT granted to anybody except the owner: AUDIT_LOG (nobody can read or forge it), pkg_luxestay_clock (the test clock),
+-- prc_write_audit and prc_enforce_rule (called by the triggers, which run with the owner's rights).
+
+-- Users (SQL Developer will ask for each password)
+CREATE USER luxe_employee IDENTIFIED BY "&emp_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
+CREATE USER luxe_viewer   IDENTIFIED BY "&view_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
+CREATE USER luxe_nobody   IDENTIFIED BY "&nobody_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
+
+GRANT CREATE SESSION TO luxe_employee;
+GRANT CREATE SESSION TO luxe_viewer;
+GRANT CREATE SESSION TO luxe_nobody;             
+GRANT r_luxe_employee TO luxe_employee;
+GRANT r_luxe_viewer   TO luxe_viewer;
+
+
+The ones who has role and what each role may do
+
+
+SELECT grantee, granted_role FROM dba_role_privs WHERE grantee LIKE 'LUXE\_%' ESCAPE '\' ORDER BY grantee;
+SELECT grantee, table_name, privilege FROM dba_tab_privs
+WHERE grantee IN ('R_LUXE_EMPLOYEE','R_LUXE_VIEWER') AND owner = 'ARLENE_ADMIN'
+ORDER BY grantee, privilege, table_name;

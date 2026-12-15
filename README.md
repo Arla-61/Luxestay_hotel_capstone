@@ -1609,10 +1609,7 @@ The output were:
 <img width="549" height="412" alt="image" src="https://github.com/user-attachments/assets/8a235fca-15cb-44b4-8aff-7a5dd87d77be" />
 <img width="550" height="450" alt="image" src="https://github.com/user-attachments/assets/3214708f-e162-43df-bde1-558fc436c369" />
 
-<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/d3fbd1a8-0f5f-48a2-b3ec-051ac26dcc7f" />
-<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/20179c7e-1bf9-4aea-b026-2f65c6f3399c" />
-<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/a8c40d8b-4633-4f97-ac0e-51ff3b6f77aa" />
-<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/036f5fc0-4626-42bd-bc4b-e13fb6cdcc70" />
+
 
 ## Enable triggers
 And later I switches the rule on and 
@@ -1633,3 +1630,129 @@ The output is
 
 <img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/595cac13-d996-47d2-be3e-2153eed5cccd" />
 
+
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, SYS_CONTEXT('USERENV','SESSION_USER') AS db_user,
+       TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+
+DECLARE
+  v_pass PLS_INTEGER := 0;
+  v_fail PLS_INTEGER := 0;
+  v_last_msg VARCHAR2(500);
+  v_start_id PLS_INTEGER;
+  v_s_book PLS_INTEGER;  v_s_occ PLS_INTEGER;  v_x PLS_INTEGER;
+  v_text VARCHAR2(50);
+
+  c_ins_occ CONSTANT VARCHAR2(400) := 'INSERT INTO booking_occupancy (booking_id, guest_category_id, guest_count) VALUES (999999, 1, 1)';
+  c_ins_occ_ok CONSTANT VARCHAR2(400) := 'INSERT INTO booking_occupancy (booking_id, guest_category_id, guest_count) SELECT (SELECT MAX(booking_id) FROM booking), (SELECT MIN(guest_category_id) FROM guest_category), 1 FROM dual';
+  c_upd_occ CONSTANT VARCHAR2(400) := 'UPDATE booking_occupancy SET guest_count = guest_count WHERE booking_id = (SELECT MIN(booking_id) FROM booking_occupancy)';
+  c_del_occ CONSTANT VARCHAR2(400) := 'DELETE FROM booking_occupancy WHERE booking_id = -1';
+  c_ins_bk  CONSTANT VARCHAR2(800) := 'INSERT INTO booking (booking_id, hotel_id, arrival_date_id, meal_plan_id, market_segment_id, channel_id, customer_type_id, deposit_type_id, status_id, reserved_room_type_code, assigned_room_type_code, status_date) SELECT seq_booking_id.NEXTVAL, hotel_id, arrival_date_id, meal_plan_id, market_segment_id, channel_id, customer_type_id, deposit_type_id, status_id, reserved_room_type_code, assigned_room_type_code, status_date FROM booking WHERE booking_id = (SELECT MIN(booking_id) FROM booking)';
+  c_upd_bk  CONSTANT VARCHAR2(400) := 'UPDATE booking SET adr = adr WHERE booking_id = (SELECT MIN(booking_id) FROM booking)';
+  c_del_bk  CONSTANT VARCHAR2(400) := 'DELETE FROM booking WHERE booking_id = -1';
+
+  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
+  BEGIN
+    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
+      v_pass := v_pass + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,62) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
+    ELSE
+      v_fail := v_fail + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,62) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
+    END IF;
+    IF p_actual LIKE 'ORA-%' AND v_last_msg IS NOT NULL THEN
+      DBMS_OUTPUT.PUT_LINE('       message shown to the user: ' || v_last_msg);
+    END IF;
+  END report;
+
+  -- runs one statement as if today were p_day; returns OK or the Oracle error code
+  FUNCTION run (p_day IN DATE, p_sql IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    pkg_luxestay_clock.set_test_date(p_day);
+    v_last_msg := NULL;
+    EXECUTE IMMEDIATE p_sql;
+    RETURN 'OK';
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;
+    RETURN 'ORA-' || ABS(SQLCODE);
+  END run;
+BEGIN
+  SELECT NVL(MAX(audit_id), 0) INTO v_start_id FROM audit_log;
+  SELECT COUNT(*) INTO v_s_book FROM booking;
+  SELECT COUNT(*) INTO v_s_occ  FROM booking_occupancy;
+
+  DBMS_OUTPUT.PUT_LINE('=== Weekday (Tuesday 2026-12-15): every change must be denied ===');
+  report('T01','INSERT on BOOKING_OCCUPANCY on a weekday (simple trigger)','ORA-20010', run(DATE '2026-12-15', c_ins_occ));
+  report('T02','UPDATE on BOOKING_OCCUPANCY on a weekday (simple trigger)','ORA-20010', run(DATE '2026-12-15', c_upd_occ));
+  report('T03','DELETE on BOOKING_OCCUPANCY on a weekday (simple trigger)','ORA-20010', run(DATE '2026-12-15', c_del_occ));
+  report('T04','INSERT on BOOKING on a weekday (compound trigger)','ORA-20010', run(DATE '2026-12-15', c_ins_bk));
+  report('T05','UPDATE on BOOKING on a weekday (compound trigger)','ORA-20010', run(DATE '2026-12-15', c_upd_bk));
+  report('T06','DELETE on BOOKING on a weekday (compound trigger)','ORA-20010', run(DATE '2026-12-15', c_del_bk));
+
+  DBMS_OUTPUT.PUT_LINE('=== Public holidays: denied, even on a weekend ===');
+  report('T07','INSERT on BOOKING on Saturday 2026-12-26 (Boxing Day)','ORA-20010', run(DATE '2026-12-26', c_ins_bk));
+  report('T08','UPDATE on BOOKING_OCCUPANCY on Friday 2026-12-25 (Christmas Day)','ORA-20010', run(DATE '2026-12-25', c_upd_occ));
+  report('T09','DELETE on BOOKING on Friday 2027-01-01 (New Year)','ORA-20010', run(DATE '2027-01-01', c_del_bk));
+
+  DBMS_OUTPUT.PUT_LINE('=== Weekend (Saturday 2026-12-19), not a holiday: allowed ===');
+  report('T10','INSERT on BOOKING on a weekend','OK', run(DATE '2026-12-19', c_ins_bk));
+  report('T11','UPDATE on BOOKING on a weekend','OK', run(DATE '2026-12-19', c_upd_bk));
+  report('T12','DELETE on BOOKING on a weekend (no rows match)','OK', run(DATE '2026-12-19', c_del_bk));
+  report('T13','INSERT on BOOKING_OCCUPANCY on a weekend','OK', run(DATE '2026-12-19', c_ins_occ_ok));
+  report('T14','UPDATE on BOOKING_OCCUPANCY on a weekend','OK', run(DATE '2026-12-19', c_upd_occ));
+  report('T15','DELETE on BOOKING_OCCUPANCY on a weekend (no rows match)','OK', run(DATE '2026-12-19', c_del_occ));
+
+  DBMS_OUTPUT.PUT_LINE('=== Audit log: every attempt is recorded ===');
+  SELECT COUNT(*) INTO v_x FROM audit_log WHERE audit_id > v_start_id AND result = 'DENIED';
+  report('T16','DENIED rows written by this test (6 weekday + 3 holiday)','9', TO_CHAR(v_x));
+  SELECT COUNT(*) INTO v_x FROM audit_log WHERE audit_id > v_start_id AND result = 'ALLOWED';
+  report('T17','ALLOWED rows written by this test (6 weekend statements)','6', TO_CHAR(v_x));
+  SELECT COUNT(*) INTO v_x FROM audit_log WHERE audit_id > v_start_id AND db_user = SYS_CONTEXT('USERENV','SESSION_USER');
+  report('T18','Every new audit row carries the user name (all 15 rows)','15', TO_CHAR(v_x));
+  SELECT rows_affected INTO v_x FROM audit_log
+   WHERE audit_id > v_start_id AND table_name = 'BOOKING' AND operation = 'INSERT' AND result = 'ALLOWED';
+  report('T19','Compound trigger logged the row count of the INSERT (1 row)','1', TO_CHAR(v_x));
+  SELECT rows_affected INTO v_x FROM audit_log
+   WHERE audit_id > v_start_id AND table_name = 'BOOKING' AND operation = 'DELETE' AND result = 'ALLOWED';
+  report('T20','Compound trigger logged the row count of the DELETE (0 rows)','0', TO_CHAR(v_x));
+
+  ROLLBACK;                                              -- undo the allowed weekend changes; audit rows stay
+  pkg_luxestay_clock.clear_test_date;
+  DBMS_OUTPUT.PUT_LINE('=== After ROLLBACK ===');
+  SELECT COUNT(*) INTO v_x FROM booking;
+  report('T21','Booking count as at the start (the weekend insert was undone)', TO_CHAR(v_s_book), TO_CHAR(v_x));
+  SELECT COUNT(*) INTO v_x FROM booking_occupancy;
+  report('T22','Occupancy count as at the start', TO_CHAR(v_s_occ), TO_CHAR(v_x));
+
+  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
+  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
+EXCEPTION
+  WHEN OTHERS THEN
+    pkg_luxestay_clock.clear_test_date;
+    DBMS_OUTPUT.PUT_LINE('Test script stopped: ' || SQLERRM);
+    RAISE;
+END;
+/
+
+
+The output were :
+
+<img width="960" height="488" alt="image" src="https://github.com/user-attachments/assets/1364b152-7341-4281-a66b-7f2e886cd62e" />
+<img width="960" height="493" alt="image" src="https://github.com/user-attachments/assets/b3d6a6a0-ef41-4740-b770-9c6c8ecfbe95" />
+
+
+Let's continue with the codes :
+
+
+SET LINESIZE 230
+COLUMN db_user FORMAT A14
+COLUMN reason FORMAT A38
+SELECT audit_id, db_user, TO_CHAR(action_time,'YYYY-MM-DD HH24:MI:SS') AS action_time,
+       table_name, operation, result, reason, TO_CHAR(checked_day,'YYYY-MM-DD DY') AS checked_day, rows_affected
+FROM audit_log
+WHERE action_time >= SYSTIMESTAMP - INTERVAL '10' MINUTE
+ORDER BY audit_id;
+
+The output where:
+
+<img width="809" height="454" alt="image" src="https://github.com/user-attachments/assets/8754f1e0-85dc-4ae2-926d-6403736c3516" />

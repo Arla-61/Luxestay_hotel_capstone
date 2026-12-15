@@ -60,25 +60,25 @@ After creating the Admin user I tested it by connecting as the Admin user in my 
 
  ALTER SESSION SET CONTAINER = mon_20252sen280_arlene_luxe_db;
 
--- Data tablespace: starts at 100M, grows by 10M, max 1G
+-- Data tablespace: starts at 100M, grows by 10M, max 1G --
 CREATE TABLESPACE luxe_data
   DATAFILE 'C:\ORACLE_21C\ORADATA\ORCL\MON_20252SEN280_ARLENE_LUXE_DB\LUXE_DATA01.DBF'
   SIZE 100M
   AUTOEXTEND ON NEXT 10M MAXSIZE 1G;
 
--- Index tablespace: starts at 50M, grows by 10M, max 500M
+-- Index tablespace: starts at 50M, grows by 10M, max 500M --
 CREATE TABLESPACE luxe_idx
   DATAFILE 'C:\ORACLE_21C\ORADATA\ORCL\MON_20252SEN280_ARLENE_LUXE_DB\LUXE_IDX01.DBF'
   SIZE 50M
   AUTOEXTEND ON NEXT 10M MAXSIZE 500M;
 
--- Temporary tablespace: starts at 50M, grows by 10M, max 500M
+-- Temporary tablespace: starts at 50M, grows by 10M, max 500M --
 CREATE TEMPORARY TABLESPACE luxe_temp
   TEMPFILE 'C:\ORACLE_21C\ORADATA\ORCL\MON_20252SEN280_ARLENE_LUXE_DB\LUXE_TEMP01.DBF'
   SIZE 50M
   AUTOEXTEND ON NEXT 10M MAXSIZE 500M;
 
--- Set the admin user's defaults and quotas
+-- Set the admin user's defaults and quotas --
 ALTER USER arlene_admin
   DEFAULT TABLESPACE luxe_data
   TEMPORARY TABLESPACE luxe_temp
@@ -528,3 +528,1108 @@ Every procedure and function gets at least one **normal**, one **edge** and one 
 | --- | --- | --- | --- | --- | --- |
 
 Edge cases sit on the rule boundaries: 1 night and 30 nights (valid) against 0 and 31 (invalid); discount 0 and 50 (valid) against -1 and 51 (invalid); a guest with exactly 2, 5 and 10 earlier stays (tier changes). Invalid tests check that each user-defined error is raised with its message. Rollback is proven by counting `booking` and `booking_occupancy` rows before and after a deliberately failing `create_booking`, which must be identical.
+
+So I have  created different functions and procedure and tested if the worked using this codes:
+## creating pkg_luxestay_const
+
+I used this codes:
+
+CREATE OR REPLACE PACKAGE pkg_luxestay_const AS
+
+  -- Reservation status names (must match RESERVATION_STATUS.STATUS_NAME) --
+  c_status_booked      CONSTANT reservation_status.status_name%TYPE := 'Booked';
+  c_status_checked_in  CONSTANT reservation_status.status_name%TYPE := 'Checked-In';
+  c_status_canceled    CONSTANT reservation_status.status_name%TYPE := 'Canceled';
+  c_status_no_show     CONSTANT reservation_status.status_name%TYPE := 'No-Show';
+
+  -- Loyalty tiers: minimum number of earlier stays for each level --
+  c_silver_min         CONSTANT PLS_INTEGER := 2;
+  c_gold_min           CONSTANT PLS_INTEGER := 5;
+  c_platinum_min       CONSTANT PLS_INTEGER := 10;
+  c_tier_bronze        CONSTANT VARCHAR2(10) := 'Bronze';
+  c_tier_silver        CONSTANT VARCHAR2(10) := 'Silver';
+  c_tier_gold          CONSTANT VARCHAR2(10) := 'Gold';
+  c_tier_platinum      CONSTANT VARCHAR2(10) := 'Platinum';
+
+  -- Stay limits --
+  c_min_nights         CONSTANT PLS_INTEGER := 1;
+  c_max_nights         CONSTANT PLS_INTEGER := 30;
+  c_earliest_date      CONSTANT DATE        := DATE '2015-01-01';
+
+  -- Discounts and bulk processing --
+  c_max_discount_pct   CONSTANT NUMBER      := 50;
+  c_bulk_limit         CONSTANT PLS_INTEGER := 100;
+  
+  -- Guest categories --
+c_category_adult CONSTANT VARCHAR2(20) := 'Adult';
+c_category_baby  CONSTANT VARCHAR2(20) := 'Baby';
+c_category_child CONSTANT VARCHAR2(20) := 'Child';
+
+  -- User-defined exceptions (raised with RAISE_APPLICATION_ERROR using the same codes) --
+  e_invalid_stay       EXCEPTION;
+  PRAGMA EXCEPTION_INIT(e_invalid_stay,       -20001);
+  e_booking_not_found  EXCEPTION;
+  PRAGMA EXCEPTION_INIT(e_booking_not_found,  -20002);
+  e_invalid_status     EXCEPTION;
+  PRAGMA EXCEPTION_INIT(e_invalid_status,     -20003);
+  e_unknown_lookup     EXCEPTION;
+  PRAGMA EXCEPTION_INIT(e_unknown_lookup,     -20004);
+  e_invalid_discount   EXCEPTION;
+  PRAGMA EXCEPTION_INIT(e_invalid_discount,   -20005);
+  e_unexpected         EXCEPTION;
+  PRAGMA EXCEPTION_INIT(e_unexpected,         -20006);
+
+END pkg_luxestay_const;
+/
+SHOW ERRORS
+
+The output were:
+
+
+<img width="480" height="412" alt="LxSty const compiled and no error" src="https://github.com/user-attachments/assets/9679b970-d1ec-48ea-b866-9e18e2690b08" />
+
+
+## creating FUNCTION fn_total_nights
+
+I used this codes:
+
+CREATE OR REPLACE FUNCTION fn_total_nights (
+  p_weekend_nights IN booking.stays_weekend_nights%TYPE,
+  p_week_nights    IN booking.stays_week_nights%TYPE
+) RETURN NUMBER IS
+BEGIN
+  IF NVL(p_weekend_nights, 0) < 0 OR NVL(p_week_nights, 0) < 0 THEN
+    RAISE_APPLICATION_ERROR(-20001, 'Number of nights cannot be negative');
+  END IF;
+
+  RETURN NVL(p_weekend_nights, 0) + NVL(p_week_nights, 0);
+
+EXCEPTION
+  WHEN pkg_luxestay_const.e_invalid_stay THEN
+    RAISE;                                   
+  WHEN VALUE_ERROR THEN
+    RAISE_APPLICATION_ERROR(-20006, 'Invalid number of nights supplied');
+  WHEN OTHERS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'fn_total_nights failed: ' || SQLERRM);
+END fn_total_nights;
+/
+SHOW ERRORS
+
+The output were:
+
+<img width="479" height="398" alt="Fn ttl nights complide no errors" src="https://github.com/user-attachments/assets/d593fc7f-630a-48fe-857a-14fc52cb3e2a" />
+
+
+## creating FUNCTION fn_booking_cost
+
+I used this codes:
+
+CREATE OR REPLACE FUNCTION fn_booking_cost (
+  p_booking_id IN booking.booking_id%TYPE
+) RETURN NUMBER IS
+  v_adr     booking.adr%TYPE;
+  v_weekend booking.stays_weekend_nights%TYPE;
+  v_week    booking.stays_week_nights%TYPE;
+BEGIN
+  SELECT adr, stays_weekend_nights, stays_week_nights
+    INTO v_adr, v_weekend, v_week
+    FROM booking
+   WHERE booking_id = p_booking_id;
+
+  RETURN ROUND(v_adr * fn_total_nights(v_weekend, v_week), 2);
+
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20002, 'Booking ' || p_booking_id || ' was not found');
+  WHEN TOO_MANY_ROWS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'Booking ' || p_booking_id || ' is not unique');
+  WHEN pkg_luxestay_const.e_invalid_stay THEN
+    RAISE;
+  WHEN OTHERS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'fn_booking_cost failed: ' || SQLERRM);
+END fn_booking_cost;
+/
+SHOW ERRORS
+
+
+The output were:
+
+<img width="476" height="416" alt="Fn book cost compliled no errors" src="https://github.com/user-attachments/assets/6772923a-59b7-4825-a30b-90e4708d41c8" />
+
+## creating FUNCTION fn_is_valid_stay
+
+I used this codes:
+
+CREATE OR REPLACE FUNCTION fn_is_valid_stay (
+  p_arrival_date IN DATE,
+  p_nights       IN NUMBER
+) RETURN VARCHAR2 IS
+BEGIN
+  IF p_arrival_date IS NULL OR p_nights IS NULL THEN
+    RAISE_APPLICATION_ERROR(-20001, 'Arrival date and number of nights are required');
+  END IF;
+
+  IF p_nights = TRUNC(p_nights)
+     AND p_nights BETWEEN pkg_luxestay_const.c_min_nights AND pkg_luxestay_const.c_max_nights
+     AND p_arrival_date >= pkg_luxestay_const.c_earliest_date THEN
+    RETURN 'Y';
+  END IF;
+
+  RETURN 'N';
+
+EXCEPTION
+  WHEN pkg_luxestay_const.e_invalid_stay THEN
+    RAISE;
+  WHEN VALUE_ERROR THEN
+    RAISE_APPLICATION_ERROR(-20006, 'Invalid date or nights supplied');
+  WHEN OTHERS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'fn_is_valid_stay failed: ' || SQLERRM);
+END fn_is_valid_stay;
+/
+SHOW ERRORS
+
+The output were:
+
+<img width="481" height="419" alt="Is valid stay compliled no errors" src="https://github.com/user-attachments/assets/364946cb-42a9-4755-a3ea-65264a299c3b" />
+
+
+## creating FUNCTION fn_get_hotel_id
+
+I used this code:
+
+CREATE OR REPLACE FUNCTION fn_get_hotel_id (
+  p_hotel_name IN hotel.hotel_name%TYPE
+) RETURN hotel.hotel_id%TYPE IS
+  v_hotel_id hotel.hotel_id%TYPE;
+BEGIN
+  SELECT hotel_id
+    INTO v_hotel_id
+    FROM hotel
+   WHERE UPPER(hotel_name) = UPPER(TRIM(p_hotel_name));
+
+  RETURN v_hotel_id;
+
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20004, 'Unknown value ''' || p_hotel_name || ''' for hotel');
+  WHEN TOO_MANY_ROWS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'More than one hotel matches ''' || p_hotel_name || '''');
+  WHEN OTHERS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'fn_get_hotel_id failed: ' || SQLERRM);
+END fn_get_hotel_id;
+/
+SHOW ERRORS
+
+Thw output were:
+
+<img width="482" height="431" alt="Get hotelID NO ERROR" src="https://github.com/user-attachments/assets/92e0119f-bb43-469e-a467-d6d28092f0bf" />
+
+
+
+## Creating  FUNCTION fn_loyalty_tier
+
+I used This codes:
+
+CREATE OR REPLACE FUNCTION fn_loyalty_tier (
+  p_previous_stays IN booking.previous_bookings_not_canceled%TYPE
+) RETURN VARCHAR2 IS
+  v_stays booking.previous_bookings_not_canceled%TYPE;
+BEGIN
+  IF p_previous_stays < 0 THEN
+    RAISE_APPLICATION_ERROR(-20006, 'Number of previous stays cannot be negative');
+  END IF;
+
+  v_stays := NVL(p_previous_stays, 0);            
+
+  RETURN CASE
+           WHEN v_stays >= pkg_luxestay_const.c_platinum_min THEN pkg_luxestay_const.c_tier_platinum
+           WHEN v_stays >= pkg_luxestay_const.c_gold_min     THEN pkg_luxestay_const.c_tier_gold
+           WHEN v_stays >= pkg_luxestay_const.c_silver_min   THEN pkg_luxestay_const.c_tier_silver
+           ELSE pkg_luxestay_const.c_tier_bronze
+         END;
+
+EXCEPTION
+  WHEN pkg_luxestay_const.e_unexpected THEN
+    RAISE;
+  WHEN OTHERS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'fn_loyalty_tier failed: ' || SQLERRM);
+END fn_loyalty_tier;
+/
+SHOW ERRORS
+
+The output were:
+
+
+<img width="477" height="429" alt="Loyalty tiers compliled no error" src="https://github.com/user-attachments/assets/f391de84-1261-40a1-ae51-aff5eddd28a5" />
+
+## I also showed the runtime by using this codes:
+
+SHOW CON_NAME;
+SELECT TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+
+ The output:
+
+ <img width="479" height="422" alt="Runtime" src="https://github.com/user-attachments/assets/44fd2ce1-0ee8-4c89-8cd2-11b9375284a5" />
+
+
+## I checked for all objects using this codes:
+
+SELECT object_name, object_type, status
+FROM user_objects
+WHERE object_type IN ('FUNCTION','PROCEDURE','PACKAGE','PACKAGE BODY')
+ORDER BY object_type, object_name;
+
+The output were:
+
+<img width="478" height="425" alt="Objectname" src="https://github.com/user-attachments/assets/88ad8147-c9a9-4998-a679-eca5085c07db" />
+
+
+## I also checked if there in any error:
+
+SELECT COUNT(*) AS compile_errors FROM user_errors;
+
+The output were
+
+<img width="476" height="425" alt="Proof of no error" src="https://github.com/user-attachments/assets/ca2dd370-faed-4bd5-9f58-b39041be7d16" />
+
+
+## Details of any error
+   
+SELECT name, type, line, text FROM user_errors ORDER BY name, sequence;
+
+The output:
+
+<img width="476" height="425" alt="Detail of any error" src="https://github.com/user-attachments/assets/a5939157-a41e-4033-9ca6-e6f8087f23e3" />
+
+
+## Testing function with their rewards
+
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+
+DECLARE
+  v_pass          PLS_INTEGER := 0;
+  v_fail          PLS_INTEGER := 0;
+  v_actual        VARCHAR2(200);
+  v_first_id      booking.booking_id%TYPE;
+  v_expected_cost VARCHAR2(50);
+  v_city_id       hotel.hotel_id%TYPE;
+
+  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
+  BEGIN
+    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
+      v_pass := v_pass + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
+    ELSE
+      v_fail := v_fail + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
+    END IF;
+  END report;
+BEGIN
+  -- expected values worked out independently with plain SQL (not with the functions) --
+  SELECT MIN(booking_id) INTO v_first_id FROM booking;
+  SELECT TO_CHAR(ROUND(adr * (stays_weekend_nights + stays_week_nights), 2))
+    INTO v_expected_cost FROM booking WHERE booking_id = v_first_id;
+  SELECT hotel_id INTO v_city_id FROM hotel WHERE hotel_name = 'City Hotel';
+
+  BEGIN
+    v_actual := TO_CHAR(fn_total_nights(2,3));
+    report('F01','fn_total_nights(2,3): normal','5', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F01','fn_total_nights(2,3): normal','5','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_total_nights(0,0));
+    report('F02','fn_total_nights(0,0): edge, zero nights','0', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F02','fn_total_nights(0,0): edge, zero nights','0','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_total_nights(NULL,3));
+    report('F03','fn_total_nights(NULL,3): edge, NULL counts as 0','3', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F03','fn_total_nights(NULL,3): edge, NULL counts as 0','3','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_total_nights(-1,2));
+    report('F04','fn_total_nights(-1,2): invalid, negative','ORA-20001', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F04','fn_total_nights(-1,2): invalid, negative','ORA-20001','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_booking_cost(v_first_id));
+    report('F05','fn_booking_cost(first booking): normal', v_expected_cost, v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F05','fn_booking_cost(first booking): normal', v_expected_cost, 'ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_booking_cost(99999999));
+    report('F06','fn_booking_cost(99999999): invalid, no such booking','ORA-20002', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F06','fn_booking_cost(99999999): invalid, no such booking','ORA-20002','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_is_valid_stay(DATE '2026-01-10', 1);
+    report('F07','fn_is_valid_stay(2026-01-10, 1): edge, minimum nights','Y', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F07','fn_is_valid_stay(2026-01-10, 1): edge, minimum nights','Y','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_is_valid_stay(DATE '2026-01-10', 30);
+    report('F08','fn_is_valid_stay(2026-01-10, 30): edge, maximum nights','Y', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F08','fn_is_valid_stay(2026-01-10, 30): edge, maximum nights','Y','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_is_valid_stay(DATE '2026-01-10', 0);
+    report('F09','fn_is_valid_stay(2026-01-10, 0): edge, below minimum','N', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F09','fn_is_valid_stay(2026-01-10, 0): edge, below minimum','N','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_is_valid_stay(DATE '2026-01-10', 31);
+    report('F10','fn_is_valid_stay(2026-01-10, 31): edge, above maximum','N', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F10','fn_is_valid_stay(2026-01-10, 31): edge, above maximum','N','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_is_valid_stay(DATE '2014-12-31', 3);
+    report('F11','fn_is_valid_stay(2014-12-31, 3): edge, before earliest date','N', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F11','fn_is_valid_stay(2014-12-31, 3): edge, before earliest date','N','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_is_valid_stay(NULL, 3);
+    report('F12','fn_is_valid_stay(NULL, 3): invalid, missing date','ORA-20001', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F12','fn_is_valid_stay(NULL, 3): invalid, missing date','ORA-20001','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_get_hotel_id('city hotel'));
+    report('F13','fn_get_hotel_id city hotel (lower case): normal, not case-sensitive', v_city_id, v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F13','fn_get_hotel_id city hotel (lower case): normal, not case-sensitive', v_city_id, 'ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := TO_CHAR(fn_get_hotel_id('Nowhere Hotel'));
+    report('F14','fn_get_hotel_id Nowhere Hotel: invalid, unknown hotel','ORA-20004', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F14','fn_get_hotel_id Nowhere Hotel: invalid, unknown hotel','ORA-20004','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(0);
+    report('F15','fn_loyalty_tier(0): normal','Bronze', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F15','fn_loyalty_tier(0): normal','Bronze','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(1);
+    report('F16','fn_loyalty_tier(1): edge, just below Silver','Bronze', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F16','fn_loyalty_tier(1): edge, just below Silver','Bronze','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(2);
+    report('F17','fn_loyalty_tier(2): edge, Silver starts','Silver', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F17','fn_loyalty_tier(2): edge, Silver starts','Silver','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(5);
+    report('F18','fn_loyalty_tier(5): edge, Gold starts','Gold', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F18','fn_loyalty_tier(5): edge, Gold starts','Gold','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(10);
+    report('F19','fn_loyalty_tier(10): edge, Platinum starts','Platinum', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F19','fn_loyalty_tier(10): edge, Platinum starts','Platinum','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(NULL);
+    report('F20','fn_loyalty_tier(NULL): edge, unknown history','Bronze', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F20','fn_loyalty_tier(NULL): edge, unknown history','Bronze','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_loyalty_tier(-1);
+    report('F21','fn_loyalty_tier(-1): invalid, negative','ORA-20006', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('F21','fn_loyalty_tier(-1): invalid, negative','ORA-20006','ORA-' || ABS(SQLCODE));
+  END;
+
+  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
+  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
+END;
+/
+
+The output were:
+
+<img width="765" height="434" alt="Screenshot 2026-12-14 163513" src="https://github.com/user-attachments/assets/5dcca38d-0848-4615-a89b-fcea5abb7b5e" />
+
+
+## Function testing 
+
+<img width="765" height="434" alt="Function test" src="https://github.com/user-attachments/assets/ab8c1696-7314-4c7b-83df-d7660a889018" />
+
+
+## Window Function
+
+Average ADR 
+
+<img width="520" height="418" alt="AVG Window function ADR" src="https://github.com/user-attachments/assets/377d61f9-1044-4490-ac1a-ef0d93058154" />
+
+Highest ADR booking each hotel
+
+<img width="524" height="437" alt="Highest ADR booking each hotel" src="https://github.com/user-attachments/assets/dd13be84-bdeb-4812-937f-1a51f3b6d352" />
+
+Adjusting ADR
+
+<img width="521" height="424" alt="Adjust adr" src="https://github.com/user-attachments/assets/c5a31d12-4418-4c7e-8cb1-0bdcfea198b1" />
+
+
+## Sequence of booking of each hotel
+
+<img width="523" height="437" alt="sequence of booking of each hotel" src="https://github.com/user-attachments/assets/3ff7fd00-26aa-43d4-8be0-e9fe02005474" />
+
+## Cumulative estimated revenue for each hotel
+
+<img width="518" height="420" alt="Cumulative estimated revenue for each hotel" src="https://github.com/user-attachments/assets/af752b5f-c3b3-4dea-ac8d-248ba8c41d7d" />
+
+## Booking with an Eligible status
+
+
+<img width="520" height="377" alt="Booking with an eligible status" src="https://github.com/user-attachments/assets/abeb9056-befe-4fe7-bd59-7b5c3c263085" />
+
+## Booking with neither cancel or no show
+
+
+<img width="526" height="433" alt="Booking with neither cancel or no show" src="https://github.com/user-attachments/assets/4b488dbc-e262-4abf-a797-5d111c27cbbf" />
+
+## testing
+
+Test edge and invalid inputs
+
+<img width="521" height="410" alt="Test edge and invalid inputs" src="https://github.com/user-attachments/assets/6edb2df0-9668-472d-a045-43c2bcf3f435" />
+
+Test fn booking cost
+
+<img width="524" height="410" alt="Test fn bookin cost" src="https://github.com/user-attachments/assets/71d84096-97dd-4855-9110-3d4ee709ede3" />
+
+Test fn get hotel ID
+
+<img width="520" height="428" alt="Test fn get hotelID" src="https://github.com/user-attachments/assets/63884964-5969-4370-afa0-7a21183c1a5c" />
+
+Test fn total nights
+
+<img width="521" height="436" alt="Test fn ttl nights" src="https://github.com/user-attachments/assets/cedd619e-1874-4982-84b8-418a79a8add3" />
+
+
+Test fn valid stay
+
+<img width="516" height="434" alt="test fn valid stay" src="https://github.com/user-attachments/assets/cab18a17-f762-4e92-85fd-f387bed1d6ce" />
+
+
+Test prc adjust ADR
+
+<img width="516" height="403" alt="Test prc adjust adr" src="https://github.com/user-attachments/assets/2d7ddbad-fc9c-45e8-ab33-55c716ba28da" />
+
+## Proof of all valid function
+
+<img width="478" height="425" alt="Objectname" src="https://github.com/user-attachments/assets/22cb255a-b606-4448-915d-d8393d2e6a18" />
+
+<img width="680" height="323" alt="another proof 1" src="https://github.com/user-attachments/assets/957096df-f945-4e30-b5a4-055a53bb2110" />
+
+
+ <img width="679" height="332" alt="Another proof 2 for fn valid" src="https://github.com/user-attachments/assets/f57f19d2-1470-4edc-a1d1-a8ffaa90f1b2" />
+
+
+No compile errors
+
+<img width="679" height="336" alt="no compile errors" src="https://github.com/user-attachments/assets/d63d8890-1eb1-4e6e-9ab0-5d67406f52c2" />
+
+
+## Phase VI — Advanced Programming and Auditing 
+
+We first created the table of holidays and audit_log and their sequences and the index using this codes:
+
+
+CREATE SEQUENCE seq_holidays_id  START WITH 1 INCREMENT BY 1 NOCACHE;
+CREATE SEQUENCE seq_audit_log_id START WITH 1 INCREMENT BY 1 NOCACHE;
+
+-- Public holidays. The rule looks here to decide if a day is forbidden.---
+CREATE TABLE holidays (
+  holiday_id   NUMBER(10)    DEFAULT seq_holidays_id.NEXTVAL,
+  holiday_date DATE          CONSTRAINT nn_holidays_holiday_date NOT NULL,
+  holiday_name VARCHAR2(100) CONSTRAINT nn_holidays_holiday_name NOT NULL,
+  CONSTRAINT pk_holidays PRIMARY KEY (holiday_id) USING INDEX TABLESPACE luxe_idx,
+  CONSTRAINT uq_holidays_holiday_date UNIQUE (holiday_date) USING INDEX TABLESPACE luxe_idx,
+  CONSTRAINT ck_holidays_holiday_date CHECK (holiday_date = TRUNC(holiday_date))   -- a date, no time part
+) TABLESPACE luxe_data;
+
+-- One row for every attempt to INSERT, UPDATE or DELETE on a protected table.
+CREATE TABLE audit_log (
+  audit_id     NUMBER(10)    DEFAULT seq_audit_log_id.NEXTVAL,
+  db_user      VARCHAR2(128) CONSTRAINT nn_audit_log_db_user NOT NULL,
+  action_time  TIMESTAMP     DEFAULT SYSTIMESTAMP CONSTRAINT nn_audit_log_action_time NOT NULL,
+  table_name   VARCHAR2(128) CONSTRAINT nn_audit_log_table_name NOT NULL,
+  operation    VARCHAR2(10)  CONSTRAINT nn_audit_log_operation NOT NULL,
+  result       VARCHAR2(10)  CONSTRAINT nn_audit_log_result NOT NULL,
+  reason       VARCHAR2(200),
+  checked_day  DATE          CONSTRAINT nn_audit_log_checked_day NOT NULL,   -- the day the rule was applied (differs from action_time when the test clock is used)
+  rows_affected NUMBER(10),
+  CONSTRAINT pk_audit_log PRIMARY KEY (audit_id) USING INDEX TABLESPACE luxe_idx,
+  CONSTRAINT ck_audit_log_operation CHECK (operation IN ('INSERT','UPDATE','DELETE')),
+  CONSTRAINT ck_audit_log_result    CHECK (result IN ('ALLOWED','DENIED'))
+) TABLESPACE luxe_data;
+
+CREATE INDEX idx_audit_log_db_user     ON audit_log(db_user)     TABLESPACE luxe_idx;   -- audit queries filter by user
+CREATE INDEX idx_audit_log_action_time ON audit_log(action_time) TABLESPACE luxe_idx;
+
+
+
+And The output where this:
+
+<img width="527" height="448" alt="Holidays, auditlog created and some sequence" src="https://github.com/user-attachments/assets/7d15a256-3833-43cc-991d-ef99bb688859" />
+
+
+And then we started inserting holidays table:
+
+INSERT INTO holidays (holiday_date, holiday_name) VALUES (DATE '2026-12-25', 'Christmas Day');
+INSERT INTO holidays (holiday_date, holiday_name) VALUES (DATE '2026-12-26', 'Boxing Day');
+INSERT INTO holidays (holiday_date, holiday_name) VALUES (DATE '2027-01-01', 'New Year''s Day');
+INSERT INTO holidays (holiday_date, holiday_name) VALUES (DATE '2027-01-02', 'Day after New Year''s Day');
+INSERT INTO holidays (holiday_date, holiday_name) VALUES (DATE '2027-02-01', 'National Heroes Day');
+
+This was the output:
+
+<img width="526" height="431" alt="image" src="https://github.com/user-attachments/assets/d03d22a8-51fc-4269-89eb-3286f6ad497b" />
+
+
+And we checked for holidays in the current year:
+
+SELECT holiday_id, TO_CHAR(holiday_date, 'YYYY-MM-DD DY') AS holiday_day, holiday_name FROM holidays ORDER BY holiday_date;
+
+And the output:
+
+<img width="710" height="336" alt="Holidays in a year" src="https://github.com/user-attachments/assets/cfc7469c-dc30-4f06-bfbe-76508f7df4f1" />
+
+And Then we checked for constraints in holidays and audit_log:
+
+SELECT constraint_name, constraint_type, table_name, status, validated
+FROM user_constraints
+WHERE table_name IN ('HOLIDAYS','AUDIT_LOG')
+ORDER BY table_name, constraint_type, constraint_name;
+
+
+The output:
+
+<img width="479" height="416" alt="image" src="https://github.com/user-attachments/assets/23767297-7db4-4387-bd80-73bc4e326126" />
+
+To check for audit rows
+
+SELECT COUNT(*) AS audit_rows FROM audit_log;
+
+the Output:
+
+<img width="482" height="346" alt="image" src="https://github.com/user-attachments/assets/cd94f693-95e0-42ad-a2aa-8d8946a86f12" />
+
+## creating  PACKAGE pkg_luxestay_clock
+
+The test clock. It lets the owner simulate a date for the current session, so you can test a Saturday or a holiday on a Tuesday
+
+I used this codes
+
+CREATE OR REPLACE PACKAGE pkg_luxestay_clock AS
+  PROCEDURE set_test_date (p_date IN DATE);
+  PROCEDURE clear_test_date;
+  FUNCTION  current_day     RETURN DATE;        -- the simulated day if set, otherwise today
+  FUNCTION  is_test_active  RETURN VARCHAR2;    -- 'Y' or 'N'
+END pkg_luxestay_clock;
+/
+SHOW ERRORS
+
+The output were:
+
+<img width="478" height="425" alt="image" src="https://github.com/user-attachments/assets/2ccae830-142a-4c08-a806-4d31dcbae653" />
+
+## creating PACKAGE BODY pkg_luxestay_clock
+
+I used this codes:
+
+CREATE OR REPLACE PACKAGE BODY pkg_luxestay_clock AS
+  g_test_date DATE := NULL;                      -- lives only for the current session
+
+  PROCEDURE set_test_date (p_date IN DATE) IS
+  BEGIN
+    IF p_date IS NULL THEN
+      RAISE_APPLICATION_ERROR(-20006, 'A test date is required');
+    END IF;
+    g_test_date := TRUNC(p_date);
+  EXCEPTION
+    WHEN pkg_luxestay_const.e_unexpected THEN
+      RAISE;
+    WHEN OTHERS THEN
+      RAISE_APPLICATION_ERROR(-20006, 'set_test_date failed: ' || SQLERRM);
+  END set_test_date;
+
+  PROCEDURE clear_test_date IS
+  BEGIN
+    g_test_date := NULL;
+  END clear_test_date;
+
+  FUNCTION current_day RETURN DATE IS
+  BEGIN
+    RETURN NVL(g_test_date, TRUNC(SYSDATE));
+  END current_day;
+
+  FUNCTION is_test_active RETURN VARCHAR2 IS
+  BEGIN
+    RETURN CASE WHEN g_test_date IS NULL THEN 'N' ELSE 'Y' END;
+  END is_test_active;
+END pkg_luxestay_clock;
+/
+SHOW ERRORS
+
+I got this output:
+
+<img width="484" height="434" alt="image" src="https://github.com/user-attachments/assets/a53e3be8-b833-4072-a6ea-85d4464a484e" />
+
+## creating FUNCTION fn_day_status
+
+The Task 2 function. It returns HOLIDAY, WEEKDAY or ALLOWED
+
+I used this codes
+
+CREATE OR REPLACE FUNCTION fn_day_status (
+  p_day IN DATE DEFAULT NULL
+) RETURN VARCHAR2 IS
+  v_day     DATE;
+  v_holiday PLS_INTEGER;
+BEGIN
+  v_day := TRUNC(NVL(p_day, pkg_luxestay_clock.current_day));
+
+  SELECT COUNT(*) INTO v_holiday FROM holidays WHERE holiday_date = v_day;
+  IF v_holiday > 0 THEN
+    RETURN 'HOLIDAY';
+  END IF;
+
+  IF v_day - TRUNC(v_day, 'IW') <= 4 THEN          -- 0 = Monday ... 4 = Friday
+    RETURN 'WEEKDAY';
+  END IF;
+
+  RETURN 'ALLOWED';
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE_APPLICATION_ERROR(-20006, 'fn_day_status failed: ' || SQLERRM);
+END fn_day_status;
+/
+SHOW ERRORS
+
+I got This output:
+
+<img width="483" height="431" alt="image" src="https://github.com/user-attachments/assets/892764f6-9c4a-4646-9664-5534171fa7f4" />
+
+## creating VIEW vw_upcoming_holidays
+
+A view of the holidays between today and one month ahead
+
+I used this codes:
+
+CREATE OR REPLACE VIEW vw_upcoming_holidays AS
+SELECT holiday_date,
+       TRIM(TO_CHAR(holiday_date, 'Day', 'NLS_DATE_LANGUAGE=ENGLISH')) AS day_name,
+       holiday_name
+  FROM holidays
+ WHERE holiday_date BETWEEN TRUNC(SYSDATE) AND ADD_MONTHS(TRUNC(SYSDATE), 1)
+WITH READ ONLY CONSTRAINT ro_upcoming_holidays;
+
+SELECT * FROM vw_upcoming_holidays ORDER BY holiday_date;
+
+The output I got:
+
+<img width="478" height="411" alt="image" src="https://github.com/user-attachments/assets/01b79845-6707-4464-b081-498a678fe2da" />
+
+## creating PROCEDURE prc_write_audit
+
+Writes one audit row in its own autonomous transaction
+
+I used this codes:
+
+CREATE OR REPLACE PROCEDURE prc_write_audit (
+  p_table_name  IN audit_log.table_name%TYPE,
+  p_operation   IN audit_log.operation%TYPE,
+  p_result      IN audit_log.result%TYPE,
+  p_reason      IN audit_log.reason%TYPE,
+  p_checked_day IN audit_log.checked_day%TYPE,
+  p_rows        IN audit_log.rows_affected%TYPE DEFAULT NULL
+) IS
+  PRAGMA AUTONOMOUS_TRANSACTION;
+BEGIN
+  INSERT INTO audit_log (db_user, table_name, operation, result, reason, checked_day, rows_affected)
+  VALUES (SYS_CONTEXT('USERENV', 'SESSION_USER'), p_table_name, p_operation, p_result,
+          p_reason, p_checked_day, p_rows);
+  COMMIT;                                           -- commits only the audit row
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    RAISE_APPLICATION_ERROR(-20006, 'prc_write_audit failed: ' || SQLERRM);
+END prc_write_audit;
+/
+SHOW ERRORS
+
+I got this output:
+
+<img width="476" height="430" alt="image" src="https://github.com/user-attachments/assets/9a7818a7-fd92-4dcb-91f0-5e9c085be2e1" />
+
+## creating PROCEDURE prc_enforce_rule
+
+The rule in one place. Weekday or holiday gives a DENIED row plus error ORA-20010. A weekend gives an ALLOWED row
+
+I used this codes
+
+CREATE OR REPLACE PROCEDURE prc_enforce_rule (
+  p_table_name  IN audit_log.table_name%TYPE,
+  p_operation   IN audit_log.operation%TYPE,
+  p_log_allowed IN VARCHAR2 DEFAULT 'Y'
+) IS
+  v_day     DATE;
+  v_status  VARCHAR2(10);
+  v_name    holidays.holiday_name%TYPE;
+  v_reason  audit_log.reason%TYPE;
+  v_where   VARCHAR2(200);           -- wording used in the message to the user
+BEGIN
+  v_day    := pkg_luxestay_clock.current_day;
+  v_status := fn_day_status(v_day);
+
+  IF v_status = 'ALLOWED' THEN
+    IF p_log_allowed = 'Y' THEN
+      prc_write_audit(p_table_name, p_operation, 'ALLOWED', 'Weekend and not a public holiday', v_day);
+    END IF;
+    RETURN;
+  END IF;
+
+  IF v_status = 'HOLIDAY' THEN
+    SELECT holiday_name INTO v_name FROM holidays WHERE holiday_date = v_day;
+    v_reason := 'Public holiday (' || v_name || ')';
+    v_where  := 'a public holiday (' || v_name || ')';
+  ELSE
+    v_reason := 'Weekday (Monday to Friday)';
+    v_where  := 'a weekday (Monday to Friday)';
+  END IF;
+
+  prc_write_audit(p_table_name, p_operation, 'DENIED', v_reason, v_day);     -- saved even though the change is cancelled
+
+  RAISE_APPLICATION_ERROR(-20010, 'DENIED: ' || p_operation || ' on ' || p_table_name
+    || ' is not allowed on ' || v_where
+    || '. Date checked: ' || TRIM(TO_CHAR(v_day, 'Day', 'NLS_DATE_LANGUAGE=ENGLISH'))
+    || ' ' || TO_CHAR(v_day, 'YYYY-MM-DD'));
+EXCEPTION
+  WHEN OTHERS THEN
+    IF SQLCODE IN (-20010, -20006) THEN
+      RAISE;                                         -- keep our own clear message
+    END IF;
+    RAISE_APPLICATION_ERROR(-20006, 'prc_enforce_rule failed: ' || SQLERRM);
+END prc_enforce_rule;
+/
+SHOW ERRORS
+
+I got this output:
+
+<img width="483" height="445" alt="image" src="https://github.com/user-attachments/assets/c3a8645c-e5ad-46b1-a3a3-e74ac11bd69b" />
+
+## Testing the procedures and function
+
+I sued this codes:
+
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+I got this as an output:
+
+<img width="499" height="341" alt="image" src="https://github.com/user-attachments/assets/d6ea781c-a652-42f4-ab8b-91dff645757d" />
+
+
+
+We continue with the codes:
+
+DECLARE
+  v_pass   PLS_INTEGER := 0;
+  v_fail   PLS_INTEGER := 0;
+  v_actual VARCHAR2(200);
+  v_before PLS_INTEGER;
+  v_after  PLS_INTEGER;
+
+  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
+  BEGIN
+    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
+      v_pass := v_pass + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
+    ELSE
+      v_fail := v_fail + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
+    END IF;
+  END report;
+BEGIN
+  pkg_luxestay_clock.clear_test_date;
+
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-15');
+    report('R01','Tuesday 2026-12-15: normal weekday','WEEKDAY', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R01','Tuesday 2026-12-15: normal weekday','WEEKDAY','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-14');
+    report('R02','Monday 2026-12-14: edge, first weekday','WEEKDAY', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R02','Monday 2026-12-14: edge, first weekday','WEEKDAY','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-18');
+    report('R03','Friday 2026-12-18: edge, last weekday','WEEKDAY', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R03','Friday 2026-12-18: edge, last weekday','WEEKDAY','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-19');
+    report('R04','Saturday 2026-12-19: weekend, not a holiday','ALLOWED', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R04','Saturday 2026-12-19: weekend, not a holiday','ALLOWED','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-20');
+    report('R05','Sunday 2026-12-20: weekend, not a holiday','ALLOWED', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R05','Sunday 2026-12-20: weekend, not a holiday','ALLOWED','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-25');
+    report('R06','Friday 2026-12-25: holiday and weekday','HOLIDAY', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R06','Friday 2026-12-25: holiday and weekday','HOLIDAY','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2026-12-26');
+    report('R07','Saturday 2026-12-26: holiday on a weekend','HOLIDAY', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R07','Saturday 2026-12-26: holiday on a weekend','HOLIDAY','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2027-01-01');
+    report('R08','Friday 2027-01-01: holiday after the year end','HOLIDAY', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R08','Friday 2027-01-01: holiday after the year end','HOLIDAY','ORA-' || ABS(SQLCODE));
+  END;
+  BEGIN
+    v_actual := fn_day_status(DATE '2027-01-09');
+    report('R09','Saturday 2027-01-09: weekend in the new year','ALLOWED', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R09','Saturday 2027-01-09: weekend in the new year','ALLOWED','ORA-' || ABS(SQLCODE));
+  END;
+
+  -- Test clock: simulate a Saturday, then a Tuesday, without changing the computer date
+  BEGIN
+    pkg_luxestay_clock.set_test_date(DATE '2026-12-19');
+    v_actual := fn_day_status(NULL);
+    report('R10','Test clock set to Saturday 2026-12-19, function called with NULL','ALLOWED', v_actual);
+  EXCEPTION WHEN OTHERS THEN
+    report('R10','Test clock set to Saturday 2026-12-19, function called with NULL','ALLOWED','ORA-' || ABS(SQLCODE));
+  END;
+
+  BEGIN
+    pkg_luxestay_clock.set_test_date(NULL);
+    report('R11','set_test_date(NULL): invalid, date required','ORA-20006','no error');
+  EXCEPTION WHEN OTHERS THEN
+    report('R11','set_test_date(NULL): invalid, date required','ORA-20006','ORA-' || ABS(SQLCODE));
+  END;
+
+  
+  pkg_luxestay_clock.set_test_date(DATE '2026-12-15');         
+  SELECT COUNT(*) INTO v_before FROM audit_log WHERE result = 'DENIED';
+  BEGIN
+    prc_enforce_rule('BOOKING', 'INSERT');
+    report('R12','Tuesday: prc_enforce_rule must raise an error','ORA-20010','no error');
+  EXCEPTION WHEN OTHERS THEN
+    report('R12','Tuesday: prc_enforce_rule must raise an error','ORA-20010','ORA-' || ABS(SQLCODE));
+    DBMS_OUTPUT.PUT_LINE('     message shown to the user: ' || SQLERRM);
+  END;
+  ROLLBACK;                                                      
+  SELECT COUNT(*) INTO v_after FROM audit_log WHERE result = 'DENIED';
+  report('R13','DENIED audit row is still saved after ROLLBACK (new rows)','1', TO_CHAR(v_after - v_before));
+
+ 
+  pkg_luxestay_clock.set_test_date(DATE '2026-12-19');
+  SELECT COUNT(*) INTO v_before FROM audit_log WHERE result = 'ALLOWED';
+  BEGIN
+    prc_enforce_rule('BOOKING', 'INSERT');
+    report('R14','Saturday: prc_enforce_rule allows and logs ALLOWED','no error','no error');
+  EXCEPTION WHEN OTHERS THEN
+    report('R14','Saturday: prc_enforce_rule allows and logs ALLOWED','no error','ORA-' || ABS(SQLCODE));
+  END;
+  SELECT COUNT(*) INTO v_after FROM audit_log WHERE result = 'ALLOWED';
+  report('R15','ALLOWED audit row written (new rows)','1', TO_CHAR(v_after - v_before));
+
+  
+  pkg_luxestay_clock.set_test_date(DATE '2026-12-25');
+  BEGIN
+    prc_enforce_rule('BOOKING', 'DELETE');
+    report('R16','Holiday 2026-12-25: prc_enforce_rule must raise an error','ORA-20010','no error');
+  EXCEPTION WHEN OTHERS THEN
+    report('R16','Holiday 2026-12-25: prc_enforce_rule must raise an error','ORA-20010','ORA-' || ABS(SQLCODE));
+    DBMS_OUTPUT.PUT_LINE('     message shown to the user: ' || SQLERRM);
+  END;
+  ROLLBACK;
+
+  pkg_luxestay_clock.clear_test_date;
+  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
+  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
+END;
+/
+
+
+The output were
+
+<img width="649" height="449" alt="image" src="https://github.com/user-attachments/assets/d859a6fd-65a2-42ae-bc20-da86901a318c" />
+<img width="647" height="445" alt="image" src="https://github.com/user-attachments/assets/9c23e8a2-da5c-47eb-afde-48e4e1dc91c1" />
+
+ 
+ 
+ showing the DB User and operation and reason
+
+ 
+SET LINESIZE 220
+COLUMN db_user FORMAT A14
+COLUMN reason FORMAT A40
+SELECT audit_id, db_user, TO_CHAR(action_time,'YYYY-MM-DD HH24:MI:SS') AS action_time, table_name, operation, result, reason, checked_day
+FROM audit_log ORDER BY audit_id;
+
+I got this output
+
+<img width="677" height="341" alt="image" src="https://github.com/user-attachments/assets/41aa80b5-5478-4507-9e45-cd2855bfdb83" />
+
+
+## creating TRIGGER trg_booking_occupancy_bi
+
+I used this codes:
+
+CREATE OR REPLACE TRIGGER trg_booking_occupancy_bi
+BEFORE INSERT ON booking_occupancy
+BEGIN
+  prc_enforce_rule('BOOKING_OCCUPANCY', 'INSERT');
+END trg_booking_occupancy_bi;
+/
+SHOW ERRORS
+
+The output where:
+
+<img width="548" height="407" alt="image" src="https://github.com/user-attachments/assets/ee6f061e-0dcc-4f25-b534-08c572192310" />
+
+
+## creating TRIGGER trg_booking_occupancy_bu
+
+I used this codes:
+
+CREATE OR REPLACE TRIGGER trg_booking_occupancy_bu
+BEFORE UPDATE ON booking_occupancy
+BEGIN
+  prc_enforce_rule('BOOKING_OCCUPANCY', 'UPDATE');
+END trg_booking_occupancy_bu;
+/
+SHOW ERRORS
+
+The Output is:
+
+<img width="548" height="418" alt="image" src="https://github.com/user-attachments/assets/fb7258f2-490f-440f-a09b-88e1617ea62f" />
+
+
+## creating TRIGGER trg_booking_occupancy_bd
+
+I used this codes:
+
+CREATE OR REPLACE TRIGGER trg_booking_occupancy_bd
+BEFORE DELETE ON booking_occupancy
+BEGIN
+  prc_enforce_rule('BOOKING_OCCUPANCY', 'DELETE');
+END trg_booking_occupancy_bd;
+/
+SHOW ERRORS
+
+I got this output:
+
+<img width="550" height="418" alt="image" src="https://github.com/user-attachments/assets/e8605771-8b94-4289-af94-71abd9bf7296" />
+
+## creating TRIGGER trg_booking_compound
+
+CREATE OR REPLACE TRIGGER trg_booking_compound
+FOR INSERT OR UPDATE OR DELETE ON booking
+COMPOUND TRIGGER
+
+  v_operation audit_log.operation%TYPE;
+  v_rows      PLS_INTEGER := 0;
+
+  BEFORE STATEMENT IS
+  BEGIN
+    v_operation := CASE WHEN INSERTING THEN 'INSERT' WHEN UPDATING THEN 'UPDATE' ELSE 'DELETE' END;
+    v_rows := 0;
+    prc_enforce_rule('BOOKING', v_operation, 'N');     -- 'N': the ALLOWED row is written below, with the row count
+  END BEFORE STATEMENT;
+
+  AFTER EACH ROW IS
+  BEGIN
+    v_rows := v_rows + 1;
+  END AFTER EACH ROW;
+
+  AFTER STATEMENT IS
+  BEGIN
+    prc_write_audit('BOOKING', v_operation, 'ALLOWED', 'Weekend and not a public holiday',
+                    pkg_luxestay_clock.current_day, v_rows);
+  END AFTER STATEMENT;
+
+END trg_booking_compound;
+/
+SHOW ERRORS
+
+I got this output:
+
+<img width="547" height="415" alt="TRIGGER trg_booking_compound no error compiled" src="https://github.com/user-attachments/assets/9a454836-5fd1-486e-b734-bfc524e43b42" />
+
+
+
+We disabled the trigger so that which switches the rule off by using this codes
+
+
+ALTER TRIGGER trg_booking_occupancy_bi DISABLE;
+ALTER TRIGGER trg_booking_occupancy_bu DISABLE;
+ALTER TRIGGER trg_booking_occupancy_bd DISABLE;
+ALTER TRIGGER trg_booking_compound DISABLE;
+
+The output were:
+
+<img width="549" height="412" alt="image" src="https://github.com/user-attachments/assets/8a235fca-15cb-44b4-8aff-7a5dd87d77be" />
+<img width="550" height="450" alt="image" src="https://github.com/user-attachments/assets/3214708f-e162-43df-bde1-558fc436c369" />
+
+<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/d3fbd1a8-0f5f-48a2-b3ec-051ac26dcc7f" />
+<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/20179c7e-1bf9-4aea-b026-2f65c6f3399c" />
+<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/a8c40d8b-4633-4f97-ac0e-51ff3b6f77aa" />
+<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/036f5fc0-4626-42bd-bc4b-e13fb6cdcc70" />
+
+## Enable triggers
+And later I switches the rule on and 
+
+I used this codes:
+
+ALTER TRIGGER trg_booking_occupancy_bi ENABLE;
+ALTER TRIGGER trg_booking_occupancy_bu ENABLE;
+ALTER TRIGGER trg_booking_occupancy_bd ENABLE;
+ALTER TRIGGER trg_booking_compound     ENABLE;
+
+SELECT trigger_name, table_name, trigger_type, triggering_event, status
+FROM user_triggers
+WHERE trigger_name LIKE 'TRG\_BOOKING%' ESCAPE '\'
+ORDER BY table_name, trigger_name;
+
+The output is
+
+<img width="560" height="428" alt="Proof Enabled trigger" src="https://github.com/user-attachments/assets/595cac13-d996-47d2-be3e-2153eed5cccd" />
+

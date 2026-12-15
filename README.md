@@ -2,7 +2,7 @@
 # Luxestay_hotel_capstone
 Capstone: Luxestay_Hotel
 
-Names: CYUZUZO Arlene
+Names: NSENGIYUMVA CYUZUZO Arlene
 SID: 20252SEN280
 Project Name: Luxestay Hotel
 

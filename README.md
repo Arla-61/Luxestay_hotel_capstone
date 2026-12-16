@@ -1772,8 +1772,7 @@ This is the output:
 
 
 
-
--- Employee role: read data + execute the business procedures and functions
+ Employee role: read data + execute the business procedures and functions
 
 GRANT SELECT ON hotel TO r_luxe_employee;
 GRANT SELECT ON calendar_date TO r_luxe_employee;
@@ -1805,15 +1804,16 @@ GRANT EXECUTE ON fn_get_hotel_id TO r_luxe_employee;
 GRANT EXECUTE ON fn_loyalty_tier TO r_luxe_employee;
 GRANT EXECUTE ON fn_day_status TO r_luxe_employee;
 
--- Viewer
- role: only the protected read-only views (no prices, no base tables)
+ Viewer role: only the protected read-only views (no prices, no base tables)
+
 GRANT SELECT ON vw_booking_overview_ro TO r_luxe_viewer;
 GRANT SELECT ON vw_upcoming_holidays   TO r_luxe_viewer;
 
 -- NOT granted to anybody except the owner: AUDIT_LOG (nobody can read or forge it), pkg_luxestay_clock (the test clock),
 -- prc_write_audit and prc_enforce_rule (called by the triggers, which run with the owner's rights).
 
--- Users (SQL Developer will ask for each password)
+Users (SQL Developer will ask for each password)
+
 CREATE USER luxe_employee IDENTIFIED BY "&emp_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
 CREATE USER luxe_viewer   IDENTIFIED BY "&view_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
 CREATE USER luxe_nobody   IDENTIFIED BY "&nobody_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
@@ -1832,3 +1832,328 @@ SELECT grantee, granted_role FROM dba_role_privs WHERE grantee LIKE 'LUXE\_%' ES
 SELECT grantee, table_name, privilege FROM dba_tab_privs
 WHERE grantee IN ('R_LUXE_EMPLOYEE','R_LUXE_VIEWER') AND owner = 'ARLENE_ADMIN'
 ORDER BY grantee, privilege, table_name;
+
+
+The output Where:
+
+<img width="485" height="445" alt="Privilege executed 2" src="https://github.com/user-attachments/assets/eb5edcae-b798-4340-8fcb-e9ee45746d4e" />
+<img width="485" height="431" alt="Privilege executed" src="https://github.com/user-attachments/assets/f949e458-fa53-4423-9a1b-fe35e4a5df4f" />
+
+
+
+To see all  the necessary conclusion
+
+SELECT username, account_status FROM dba_users WHERE username LIKE 'LUXE\_%' ESCAPE '\';
+SELECT role FROM dba_roles WHERE role LIKE 'R\_LUXE%' ESCAPE '\';
+SELECT grantee, granted_role FROM dba_role_privs WHERE grantee LIKE 'LUXE\_%' ESCAPE '\';
+SELECT grantee, privilege FROM dba_sys_privs WHERE grantee LIKE 'LUXE\_%' ESCAPE '\';
+SELECT grantee, COUNT(*) AS object_grants FROM dba_tab_privs
+WHERE grantee IN ('R_LUXE_EMPLOYEE','R_LUXE_VIEWER') AND owner = 'ARLENE_ADMIN' GROUP BY grantee;
+
+The output where:
+
+Roles used:
+<img width="575" height="410" alt="image" src="https://github.com/user-attachments/assets/ac1a4ace-a2bc-425d-a637-dc52e5ea7b09" />
+
+Grantee and Granted roles:
+<img width="574" height="416" alt="image" src="https://github.com/user-attachments/assets/c242f320-9d4f-47c1-afc4-95eca7f7aca7" />
+
+
+Grantee and privilege:
+<img width="572" height="416" alt="image" src="https://github.com/user-attachments/assets/fa518601-19a9-43cf-b217-d2abdafb8d66" />
+
+Grantee and object grants:
+<img width="574" height="416" alt="Grantee and granted roles" src="https://github.com/user-attachments/assets/808e7c81-f6d7-4271-be1f-eda4faf6b2d7" />
+
+## SQL Injection Demo
+
+I used this codes:
+
+creating PROCEDURE prc_demo_search_unsafe
+
+
+CREATE OR REPLACE PROCEDURE prc_demo_search_unsafe (
+  p_country IN  VARCHAR2,
+  p_count   OUT NUMBER
+) IS
+  v_sql VARCHAR2(500);
+BEGIN
+  v_sql := 'SELECT COUNT(*) FROM booking WHERE country_code = ''' || p_country || '''';   -- DANGER: input becomes SQL
+  EXECUTE IMMEDIATE v_sql INTO p_count;
+END prc_demo_search_unsafe;
+/
+SHOW ERRORS
+
+
+The Output where:
+
+<img width="505" height="428" alt="image" src="https://github.com/user-attachments/assets/cf4ff6cb-c221-4758-a5aa-c2e3d3156954" />
+
+
+Continue with creating PROCEDURE prc_search_bookings_by_country
+
+
+CREATE OR REPLACE PROCEDURE prc_search_bookings_by_country (
+  p_country IN  booking.country_code%TYPE,
+  p_count   OUT NUMBER
+) IS
+BEGIN
+  p_count := NULL;
+
+  -- Layer 1: allow-list validation (2 to 5 letters only)
+  IF p_country IS NULL OR NOT REGEXP_LIKE(p_country, '^[A-Za-z]{2,5}$') THEN
+    RAISE_APPLICATION_ERROR(-20006, 'Invalid country code: use 2 to 5 letters only');
+  END IF;
+
+  -- Layer 2: bind variable, so the value can never change the structure of the SQL
+  EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM booking WHERE country_code = :cc'
+    INTO p_count USING UPPER(p_country);
+EXCEPTION
+  WHEN OTHERS THEN
+    IF SQLCODE = -20006 THEN
+      RAISE;
+    END IF;
+    RAISE_APPLICATION_ERROR(-20006, 'prc_search_bookings_by_country failed: ' || SQLERRM);
+END prc_search_bookings_by_country;
+/
+SHOW ERRORS
+
+The output where:
+
+<img width="508" height="429" alt="image" src="https://github.com/user-attachments/assets/1c3f3eb3-0fac-4cf3-a7f2-4d6b61fa5a3f" />
+
+
+And we granted succeefully:
+
+GRANT EXECUTE ON prc_search_bookings_by_country TO r_luxe_employee;
+
+
+## Test access
+
+
+
+I used this code:
+
+I checked the run time
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, SYS_CONTEXT('USERENV','SESSION_USER') AS db_user,
+       TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+
+<img width="503" height="368" alt="image" src="https://github.com/user-attachments/assets/118b4449-5172-4565-a62f-6ea256b5d66f" />
+
+
+
+But here is testing by using wrong cridetials what it will display
+
+Code used:
+
+DECLARE
+  v_user VARCHAR2(30) := SYS_CONTEXT('USERENV','SESSION_USER');
+  v_pass PLS_INTEGER := 0;
+  v_fail PLS_INTEGER := 0;
+  v_last_msg VARCHAR2(500);
+  v_n NUMBER;
+  v_status VARCHAR2(20);
+  v_trg VARCHAR2(20);
+
+  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
+  BEGIN
+    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
+      v_pass := v_pass + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
+    ELSE
+      v_fail := v_fail + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
+    END IF;
+    IF p_actual LIKE 'ORA-%' AND v_last_msg IS NOT NULL THEN
+      DBMS_OUTPUT.PUT_LINE('       message shown to the user: ' || SUBSTR(v_last_msg, 1, 200));
+    END IF;
+  END report;
+
+  FUNCTION q (p_sql IN VARCHAR2) RETURN VARCHAR2 IS      -- a query
+  BEGIN
+    v_last_msg := NULL;
+    EXECUTE IMMEDIATE p_sql INTO v_n;
+    RETURN 'OK';
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
+  END q;
+
+  FUNCTION x (p_sql IN VARCHAR2) RETURN VARCHAR2 IS      -- a statement or block
+  BEGIN
+    v_last_msg := NULL;
+    EXECUTE IMMEDIATE p_sql;
+    RETURN 'OK';
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
+  END x;
+
+  FUNCTION expect (p_emp IN VARCHAR2, p_view IN VARCHAR2, p_none IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN CASE v_user WHEN 'LUXE_EMPLOYEE' THEN p_emp WHEN 'LUXE_VIEWER' THEN p_view WHEN 'LUXE_NOBODY' THEN p_none
+                       ELSE 'run as one of the 3 users' END;
+  END expect;
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('User tested: ' || v_user);
+
+  DBMS_OUTPUT.PUT_LINE('=== Reading ===');
+  report('A01','SELECT on BOOKING (base table)', expect('OK','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.booking'));
+  report('A02','SELECT on the read-only view VW_BOOKING_OVERVIEW_RO', expect('OK','OK','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.vw_booking_overview_ro'));
+  report('A03','SELECT on a lookup table (HOTEL)', expect('OK','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.hotel'));
+  report('A04','SELECT on AUDIT_LOG (only the owner may read it)', expect('ORA-942','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.audit_log'));
+
+  DBMS_OUTPUT.PUT_LINE('=== Changing data directly (must be blocked for everybody) ===');
+  report('A05','INSERT into BOOKING_OCCUPANCY', expect('ORA-1031','ORA-942','ORA-942'),
+         x('INSERT INTO arlene_admin.booking_occupancy (booking_id, guest_category_id, guest_count) VALUES (999999, 1, 1)'));
+  report('A06','UPDATE on BOOKING', expect('ORA-1031','ORA-942','ORA-942'),
+         x('UPDATE arlene_admin.booking SET adr = adr WHERE booking_id = -1'));
+  report('A07','DELETE on BOOKING', expect('ORA-1031','ORA-942','ORA-942'),
+         x('DELETE FROM arlene_admin.booking WHERE booking_id = -1'));
+  report('A08','INSERT into AUDIT_LOG (forging a log row)', expect('ORA-942','ORA-942','ORA-942'),
+         x('INSERT INTO arlene_admin.audit_log (db_user, table_name, operation, result, checked_day) VALUES (''X'', ''BOOKING'', ''INSERT'', ''ALLOWED'', SYSDATE)'));
+
+  DBMS_OUTPUT.PUT_LINE('=== PL/SQL objects ===');
+  report('A09','Call a function (fn_total_nights)', expect('OK','ORA-6550','ORA-6550'),
+         x('DECLARE v NUMBER; BEGIN v := arlene_admin.fn_total_nights(1, 2); END;'));
+  report('A10','Call cancel_booking for a booking that does not exist', expect('ORA-20002','ORA-6550','ORA-6550'),
+         x('DECLARE m VARCHAR2(200); BEGIN arlene_admin.pkg_luxestay_booking.cancel_booking(99999999, m); END;'));
+  report('A11','Use the test clock (owner only)', expect('ORA-6550','ORA-6550','ORA-6550'),
+         x('BEGIN arlene_admin.pkg_luxestay_clock.set_test_date(SYSDATE); END;'));
+  report('A12','Forge an audit row with prc_write_audit', expect('ORA-6550','ORA-6550','ORA-6550'),
+         x('BEGIN arlene_admin.prc_write_audit(''BOOKING'', ''INSERT'', ''ALLOWED'', ''forged'', SYSDATE); END;'));
+
+  -- The employee can only change data through the procedures, and the weekday rule still applies.
+  -- Run only when it is a weekday or holiday AND the trigger is enabled, so no real booking can be created.
+  IF v_user = 'LUXE_EMPLOYEE' THEN
+    DBMS_OUTPUT.PUT_LINE('=== Employee uses the procedure on a forbidden day ===');
+    v_status := arlene_admin.fn_day_status;
+    SELECT MAX(status) INTO v_trg FROM all_triggers WHERE owner = 'ARLENE_ADMIN' AND trigger_name = 'TRG_BOOKING_COMPOUND';
+    IF v_status IN ('WEEKDAY','HOLIDAY') AND v_trg = 'ENABLED' THEN
+      report('A13','create_booking by the employee on a ' || LOWER(v_status) || ': the rule still denies it', 'ORA-20006',
+             x('DECLARE v_id NUMBER; BEGIN arlene_admin.pkg_luxestay_booking.create_booking(''City Hotel'', SYSDATE + 30, 1, 1, 1, 0, 0, 50, ''A'', ''Direct'', ''Direct'', ''Transient'', ''No Deposit'', ''BB'', v_id); END;'));
+    ELSE
+      DBMS_OUTPUT.PUT_LINE('A13 skipped: today is not a forbidden day (or the trigger is off), so the call would create a real booking.');
+    END IF;
+  END IF;
+
+  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
+  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
+END;
+/
+
+
+The output is :
+
+
+<img width="798" height="422" alt="image" src="https://github.com/user-attachments/assets/ceaa15a1-e056-4801-b078-2fb9990a9844" />
+
+
+## Test sql Injection
+
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, SYS_CONTEXT('USERENV','SESSION_USER') AS db_user,
+       TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+
+DECLARE
+  v_pass PLS_INTEGER := 0;
+  v_fail PLS_INTEGER := 0;
+  v_last_msg VARCHAR2(500);
+  v_count NUMBER;
+  v_country booking.country_code%TYPE;
+  v_expected PLS_INTEGER;
+  v_total PLS_INTEGER;
+  c_attack CONSTANT VARCHAR2(50) := 'XXX'' OR ''1''=''1';        -- the text an attacker would type
+
+  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
+  BEGIN
+    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
+      v_pass := v_pass + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,66) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
+    ELSE
+      v_fail := v_fail + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,66) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
+    END IF;
+    IF p_actual LIKE 'ORA-%' AND v_last_msg IS NOT NULL THEN
+      DBMS_OUTPUT.PUT_LINE('       message shown to the user: ' || v_last_msg);
+    END IF;
+  END report;
+
+  FUNCTION safe (p_country IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    v_last_msg := NULL;
+    prc_search_bookings_by_country(p_country, v_count);
+    RETURN TO_CHAR(v_count);
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
+  END safe;
+
+  FUNCTION unsafe (p_country IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    v_last_msg := NULL;
+    prc_demo_search_unsafe(p_country, v_count);
+    RETURN TO_CHAR(v_count);
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
+  END unsafe;
+BEGIN
+  SELECT MIN(country_code) INTO v_country FROM booking;
+  SELECT COUNT(*) INTO v_expected FROM booking WHERE country_code = v_country;
+  SELECT COUNT(*) INTO v_total FROM booking;
+
+  DBMS_OUTPUT.PUT_LINE('Attack text typed by the attacker: ' || c_attack);
+  report('I01','SAFE search, normal country code ' || v_country, TO_CHAR(v_expected), safe(v_country));
+  report('I02','SAFE search, edge: valid code that has no bookings (ZZZ)', '0', safe('ZZZ'));
+  report('I03','SAFE search, lower-case code is accepted (same count)', TO_CHAR(v_expected), safe(LOWER(v_country)));
+  report('I04','SAFE search, invalid: NULL', 'ORA-20006', safe(NULL));
+  report('I05','SAFE search, INJECTION ATTEMPT is rejected', 'ORA-20006', safe(c_attack));
+  report('I06','SAFE search, another attempt: semicolon and DROP', 'ORA-20006', safe('PRT; DROP TABLE booking'));
+  report('I07','UNSAFE demo, normal code works the same', TO_CHAR(v_expected), unsafe(v_country));
+  report('I08','UNSAFE demo: the injection WORKS (returns every booking)', TO_CHAR(v_total), unsafe(c_attack));
+  DBMS_OUTPUT.PUT_LINE('       I08 proves why concatenating input into SQL is dangerous: the attacker saw all ' || v_total || ' rows.');
+
+  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
+  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
+END;
+/
+
+The output is successful tested:
+
+
+<img width="623" height="424" alt="image" src="https://github.com/user-attachments/assets/b47554f0-4057-478d-a9db-dfdd6fcc2fdf" />
+
+
+Where is dynamic SQL used in my code? 
+
+COLUMN name FORMAT A34
+COLUMN text FORMAT A70
+SELECT name, type, line, TRIM(text) AS text
+FROM user_source
+WHERE UPPER(text) LIKE '%EXECUTE IMMEDIATE%' AND type IN ('PROCEDURE','FUNCTION','PACKAGE BODY','TRIGGER')
+ORDER BY name, line;
+
+The output where:
+
+<img width="682" height="404" alt="image" src="https://github.com/user-attachments/assets/41eb9c7f-d5c7-4723-8bf1-f67c791ce510" />
+
+
+The vulnerable demo is removed now that the demonstration is done using this code
+
+
+DROP PROCEDURE prc_demo_search_unsafe;
+
+the output:
+
+<img width="680" height="438" alt="image" src="https://github.com/user-attachments/assets/f77f8742-2c43-496b-b1b0-d2494b9702b4" />
+
+
+
+To show prc search bookings by country it's status using this codes
+
+
+SELECT object_name, status FROM user_objects WHERE object_name LIKE 'PRC\_%SEARCH%' ESCAPE '\' ORDER BY object_name;
+
+The ouput:
+
+<img width="682" height="421" alt="image" src="https://github.com/user-attachments/assets/d3f36ea6-bb4a-4dfd-87e2-eca74b2b5654" />
+
+

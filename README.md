@@ -1666,6 +1666,7 @@ DECLARE
   END report;
 
   -- runs one statement as if today were p_day; returns OK or the Oracle error code
+  
   FUNCTION run (p_day IN DATE, p_sql IN VARCHAR2) RETURN VARCHAR2 IS
   BEGIN
     pkg_luxestay_clock.set_test_date(p_day);
@@ -1812,11 +1813,22 @@ GRANT SELECT ON vw_upcoming_holidays   TO r_luxe_viewer;
 -- NOT granted to anybody except the owner: AUDIT_LOG (nobody can read or forge it), pkg_luxestay_clock (the test clock),
 -- prc_write_audit and prc_enforce_rule (called by the triggers, which run with the owner's rights).
 
-Users (SQL Developer will ask for each password)
+Users created and connection connected successful
+I used this codes:
 
 CREATE USER luxe_employee IDENTIFIED BY "&emp_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
 CREATE USER luxe_viewer   IDENTIFIED BY "&view_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
 CREATE USER luxe_nobody   IDENTIFIED BY "&nobody_pwd" DEFAULT TABLESPACE luxe_data TEMPORARY TABLESPACE luxe_temp;
+
+the output:
+<img width="581" height="377" alt="LUXE_NOBODY_CONNECTION created successful" src="https://github.com/user-attachments/assets/b6b848da-f58d-4ca3-ad2e-cd8d96f702d3" />
+
+<img width="575" height="371" alt="LUXE_EMPLOYEE_CONNECTION created successful" src="https://github.com/user-attachments/assets/389392de-a4e1-472b-9c56-9908510e9336" />
+
+<img width="580" height="376" alt="LUXE_VIEWER_CONNECTION created successful" src="https://github.com/user-attachments/assets/63a3e358-a324-46e7-930d-e54c355a46eb" />
+
+
+Continue with the code:
 
 GRANT CREATE SESSION TO luxe_employee;
 GRANT CREATE SESSION TO luxe_viewer;
@@ -1864,6 +1876,137 @@ Grantee and privilege:
 
 Grantee and object grants:
 <img width="574" height="416" alt="Grantee and granted roles" src="https://github.com/user-attachments/assets/808e7c81-f6d7-4271-be1f-eda4faf6b2d7" />
+
+## Testing access or security controls on all connection
+
+I used this code on all connections:
+
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, SYS_CONTEXT('USERENV','SESSION_USER') AS db_user,
+       TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
+
+DECLARE
+  v_user VARCHAR2(30) := SYS_CONTEXT('USERENV','SESSION_USER');
+  v_pass PLS_INTEGER := 0;
+  v_fail PLS_INTEGER := 0;
+  v_last_msg VARCHAR2(500);
+  v_n NUMBER;
+  v_status VARCHAR2(20);
+  v_trg VARCHAR2(20);
+
+  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
+  BEGIN
+    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
+      v_pass := v_pass + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
+    ELSE
+      v_fail := v_fail + 1;
+      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
+    END IF;
+    IF p_actual LIKE 'ORA-%' AND v_last_msg IS NOT NULL THEN
+      DBMS_OUTPUT.PUT_LINE('       message shown to the user: ' || SUBSTR(v_last_msg, 1, 200));
+    END IF;
+  END report;
+
+  FUNCTION q (p_sql IN VARCHAR2) RETURN VARCHAR2 IS      -- a query
+  BEGIN
+    v_last_msg := NULL;
+    EXECUTE IMMEDIATE p_sql INTO v_n;
+    RETURN 'OK';
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
+  END q;
+
+  FUNCTION x (p_sql IN VARCHAR2) RETURN VARCHAR2 IS      -- a statement or block
+  BEGIN
+    v_last_msg := NULL;
+    EXECUTE IMMEDIATE p_sql;
+    RETURN 'OK';
+  EXCEPTION WHEN OTHERS THEN
+    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
+  END x;
+
+  FUNCTION expect (p_emp IN VARCHAR2, p_view IN VARCHAR2, p_none IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN CASE v_user WHEN 'LUXE_EMPLOYEE' THEN p_emp WHEN 'LUXE_VIEWER' THEN p_view WHEN 'LUXE_NOBODY' THEN p_none
+                       ELSE 'run as one of the 3 users' END;
+  END expect;
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('User tested: ' || v_user);
+  IF v_user NOT IN ('LUXE_EMPLOYEE', 'LUXE_VIEWER', 'LUXE_NOBODY') THEN
+    DBMS_OUTPUT.PUT_LINE('STOPPED: run this test in the LUXE_EMPLOYEE, LUXE_VIEWER and LUXE_NOBODY connections, not as the owner.');
+    RETURN;
+  END IF;
+
+  DBMS_OUTPUT.PUT_LINE('=== Reading ===');
+  report('A01','SELECT on BOOKING (base table)', expect('OK','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.booking'));
+  report('A02','SELECT on the read-only view VW_BOOKING_OVERVIEW_RO', expect('OK','OK','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.vw_booking_overview_ro'));
+  report('A03','SELECT on a lookup table (HOTEL)', expect('OK','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.hotel'));
+  report('A04','SELECT on AUDIT_LOG (only the owner may read it)', expect('ORA-942','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.audit_log'));
+
+  DBMS_OUTPUT.PUT_LINE('=== Changing data directly (must be blocked for everybody) ===');
+  report('A05','INSERT into BOOKING_OCCUPANCY', expect('ORA-1031','ORA-942','ORA-942'),
+         x('INSERT INTO arlene_admin.booking_occupancy (booking_id, guest_category_id, guest_count) VALUES (999999, 1, 1)'));
+  report('A06','UPDATE on BOOKING', expect('ORA-1031','ORA-942','ORA-942'),
+         x('UPDATE arlene_admin.booking SET adr = adr WHERE booking_id = -1'));
+  report('A07','DELETE on BOOKING', expect('ORA-1031','ORA-942','ORA-942'),
+         x('DELETE FROM arlene_admin.booking WHERE booking_id = -1'));
+  report('A08','INSERT into AUDIT_LOG (forging a log row)', expect('ORA-942','ORA-942','ORA-942'),
+         x('INSERT INTO arlene_admin.audit_log (db_user, table_name, operation, result, checked_day) VALUES (''X'', ''BOOKING'', ''INSERT'', ''ALLOWED'', SYSDATE)'));
+
+  DBMS_OUTPUT.PUT_LINE('=== PL/SQL objects ===');
+  report('A09','Call a function (fn_total_nights)', expect('OK','ORA-6550','ORA-6550'),
+         x('DECLARE v NUMBER; BEGIN v := arlene_admin.fn_total_nights(1, 2); END;'));
+  report('A10','Call cancel_booking for a booking that does not exist', expect('ORA-20002','ORA-6550','ORA-6550'),
+         x('DECLARE m VARCHAR2(200); BEGIN arlene_admin.pkg_luxestay_booking.cancel_booking(99999999, m); END;'));
+  report('A11','Use the test clock (owner only)', expect('ORA-6550','ORA-6550','ORA-6550'),
+         x('BEGIN arlene_admin.pkg_luxestay_clock.set_test_date(SYSDATE); END;'));
+  report('A12','Forge an audit row with prc_write_audit', expect('ORA-6550','ORA-6550','ORA-6550'),
+         x('BEGIN arlene_admin.prc_write_audit(''BOOKING'', ''INSERT'', ''ALLOWED'', ''forged'', SYSDATE); END;'));
+
+  -- The employee can only change data through the procedures, and the weekday rule still applies.
+  -- Run only when it is a weekday or holiday AND the trigger is enabled, so no real booking can be created.
+  IF v_user = 'LUXE_EMPLOYEE' THEN
+    DBMS_OUTPUT.PUT_LINE('=== Employee uses the procedure on a forbidden day ===');
+    v_status := arlene_admin.fn_day_status;
+    SELECT MAX(status) INTO v_trg FROM all_triggers WHERE owner = 'ARLENE_ADMIN' AND trigger_name = 'TRG_BOOKING_COMPOUND';
+    IF v_status IN ('WEEKDAY','HOLIDAY') AND v_trg = 'ENABLED' THEN
+      report('A13','create_booking by the employee on a ' || LOWER(v_status) || ': the rule still denies it', 'ORA-20006',
+             x('DECLARE v_id NUMBER; BEGIN arlene_admin.pkg_luxestay_booking.create_booking(''City Hotel'', SYSDATE + 30, 1, 1, 1, 0, 0, 50, ''A'', ''Direct'', ''Direct'', ''Transient'', ''No Deposit'', ''BB'', v_id); END;'));
+    ELSE
+      DBMS_OUTPUT.PUT_LINE('A13 skipped: today is not a forbidden day (or the trigger is off), so the call would create a real booking.');
+    END IF;
+  END IF;
+
+  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
+  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
+END;
+/
+
+The output where:
+
+On LUXE_EMPLOYEE_CONNECTION
+
+<img width="762" height="290" alt="image" src="https://github.com/user-attachments/assets/89e236ba-ba95-4ab9-89f2-fcdc9290f661" />
+
+<img width="766" height="513" alt="image" src="https://github.com/user-attachments/assets/a7366a8c-50a3-450e-a6e0-f3643c426824" />
+<img width="761" height="494" alt="image" src="https://github.com/user-attachments/assets/4641e68d-8a12-4ab8-8ef4-ac13a7885b55" />
+
+
+
+ON LUXE_VIEWER_CONNECTION
+
+<img width="766" height="332" alt="image" src="https://github.com/user-attachments/assets/2d21afc9-d4e0-460b-b6a5-7ed61afa0971" />
+
+<img width="758" height="493" alt="image" src="https://github.com/user-attachments/assets/6154e8ce-2dc3-45a0-867e-0706d4979718" />
+<img width="763" height="510" alt="image" src="https://github.com/user-attachments/assets/4cb94f6e-d029-454a-bc03-91e75c71fdc6" />
+
+ON LUXE_NOBODY_CONNECTION
+
+<img width="761" height="406" alt="image" src="https://github.com/user-attachments/assets/7fd3aa94-bb59-4f13-b9d7-c738071b017c" />
+
+<img width="764" height="495" alt="image" src="https://github.com/user-attachments/assets/bdea1304-c2bc-4456-8edb-b38c90ae9115" />
+<img width="761" height="503" alt="image" src="https://github.com/user-attachments/assets/37d32ef3-81f4-4db8-a4a7-7132722450c0" />
 
 ## SQL Injection Demo
 
@@ -1928,124 +2071,6 @@ And we granted succeefully:
 GRANT EXECUTE ON prc_search_bookings_by_country TO r_luxe_employee;
 
 
-## Test access
-
-
-
-I used this code:
-
-I checked the run time
-SET SERVEROUTPUT ON SIZE UNLIMITED
-SELECT SYS_CONTEXT('USERENV','CON_NAME') AS pdb_name, SYS_CONTEXT('USERENV','SESSION_USER') AS db_user,
-       TO_CHAR(SYSDATE,'YYYY-MM-DD HH24:MI:SS') AS run_time FROM dual;
-
-<img width="503" height="368" alt="image" src="https://github.com/user-attachments/assets/118b4449-5172-4565-a62f-6ea256b5d66f" />
-
-
-
-But here is testing by using wrong cridetials what it will display
-
-Code used:
-
-DECLARE
-  v_user VARCHAR2(30) := SYS_CONTEXT('USERENV','SESSION_USER');
-  v_pass PLS_INTEGER := 0;
-  v_fail PLS_INTEGER := 0;
-  v_last_msg VARCHAR2(500);
-  v_n NUMBER;
-  v_status VARCHAR2(20);
-  v_trg VARCHAR2(20);
-
-  PROCEDURE report (p_id IN VARCHAR2, p_what IN VARCHAR2, p_expected IN VARCHAR2, p_actual IN VARCHAR2) IS
-  BEGIN
-    IF NVL(p_expected, '~') = NVL(p_actual, '~') THEN
-      v_pass := v_pass + 1;
-      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' PASS');
-    ELSE
-      v_fail := v_fail + 1;
-      DBMS_OUTPUT.PUT_LINE(RPAD(p_id,4) || RPAD(p_what,58) || ' expected=' || RPAD(p_expected,10) || ' actual=' || RPAD(NVL(p_actual,'NULL'),10) || ' FAIL');
-    END IF;
-    IF p_actual LIKE 'ORA-%' AND v_last_msg IS NOT NULL THEN
-      DBMS_OUTPUT.PUT_LINE('       message shown to the user: ' || SUBSTR(v_last_msg, 1, 200));
-    END IF;
-  END report;
-
-  FUNCTION q (p_sql IN VARCHAR2) RETURN VARCHAR2 IS      -- a query
-  BEGIN
-    v_last_msg := NULL;
-    EXECUTE IMMEDIATE p_sql INTO v_n;
-    RETURN 'OK';
-  EXCEPTION WHEN OTHERS THEN
-    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
-  END q;
-
-  FUNCTION x (p_sql IN VARCHAR2) RETURN VARCHAR2 IS      -- a statement or block
-  BEGIN
-    v_last_msg := NULL;
-    EXECUTE IMMEDIATE p_sql;
-    RETURN 'OK';
-  EXCEPTION WHEN OTHERS THEN
-    v_last_msg := SQLERRM;  RETURN 'ORA-' || ABS(SQLCODE);
-  END x;
-
-  FUNCTION expect (p_emp IN VARCHAR2, p_view IN VARCHAR2, p_none IN VARCHAR2) RETURN VARCHAR2 IS
-  BEGIN
-    RETURN CASE v_user WHEN 'LUXE_EMPLOYEE' THEN p_emp WHEN 'LUXE_VIEWER' THEN p_view WHEN 'LUXE_NOBODY' THEN p_none
-                       ELSE 'run as one of the 3 users' END;
-  END expect;
-BEGIN
-  DBMS_OUTPUT.PUT_LINE('User tested: ' || v_user);
-
-  DBMS_OUTPUT.PUT_LINE('=== Reading ===');
-  report('A01','SELECT on BOOKING (base table)', expect('OK','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.booking'));
-  report('A02','SELECT on the read-only view VW_BOOKING_OVERVIEW_RO', expect('OK','OK','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.vw_booking_overview_ro'));
-  report('A03','SELECT on a lookup table (HOTEL)', expect('OK','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.hotel'));
-  report('A04','SELECT on AUDIT_LOG (only the owner may read it)', expect('ORA-942','ORA-942','ORA-942'), q('SELECT COUNT(*) FROM arlene_admin.audit_log'));
-
-  DBMS_OUTPUT.PUT_LINE('=== Changing data directly (must be blocked for everybody) ===');
-  report('A05','INSERT into BOOKING_OCCUPANCY', expect('ORA-1031','ORA-942','ORA-942'),
-         x('INSERT INTO arlene_admin.booking_occupancy (booking_id, guest_category_id, guest_count) VALUES (999999, 1, 1)'));
-  report('A06','UPDATE on BOOKING', expect('ORA-1031','ORA-942','ORA-942'),
-         x('UPDATE arlene_admin.booking SET adr = adr WHERE booking_id = -1'));
-  report('A07','DELETE on BOOKING', expect('ORA-1031','ORA-942','ORA-942'),
-         x('DELETE FROM arlene_admin.booking WHERE booking_id = -1'));
-  report('A08','INSERT into AUDIT_LOG (forging a log row)', expect('ORA-942','ORA-942','ORA-942'),
-         x('INSERT INTO arlene_admin.audit_log (db_user, table_name, operation, result, checked_day) VALUES (''X'', ''BOOKING'', ''INSERT'', ''ALLOWED'', SYSDATE)'));
-
-  DBMS_OUTPUT.PUT_LINE('=== PL/SQL objects ===');
-  report('A09','Call a function (fn_total_nights)', expect('OK','ORA-6550','ORA-6550'),
-         x('DECLARE v NUMBER; BEGIN v := arlene_admin.fn_total_nights(1, 2); END;'));
-  report('A10','Call cancel_booking for a booking that does not exist', expect('ORA-20002','ORA-6550','ORA-6550'),
-         x('DECLARE m VARCHAR2(200); BEGIN arlene_admin.pkg_luxestay_booking.cancel_booking(99999999, m); END;'));
-  report('A11','Use the test clock (owner only)', expect('ORA-6550','ORA-6550','ORA-6550'),
-         x('BEGIN arlene_admin.pkg_luxestay_clock.set_test_date(SYSDATE); END;'));
-  report('A12','Forge an audit row with prc_write_audit', expect('ORA-6550','ORA-6550','ORA-6550'),
-         x('BEGIN arlene_admin.prc_write_audit(''BOOKING'', ''INSERT'', ''ALLOWED'', ''forged'', SYSDATE); END;'));
-
-  -- The employee can only change data through the procedures, and the weekday rule still applies.
-  -- Run only when it is a weekday or holiday AND the trigger is enabled, so no real booking can be created.
-  IF v_user = 'LUXE_EMPLOYEE' THEN
-    DBMS_OUTPUT.PUT_LINE('=== Employee uses the procedure on a forbidden day ===');
-    v_status := arlene_admin.fn_day_status;
-    SELECT MAX(status) INTO v_trg FROM all_triggers WHERE owner = 'ARLENE_ADMIN' AND trigger_name = 'TRG_BOOKING_COMPOUND';
-    IF v_status IN ('WEEKDAY','HOLIDAY') AND v_trg = 'ENABLED' THEN
-      report('A13','create_booking by the employee on a ' || LOWER(v_status) || ': the rule still denies it', 'ORA-20006',
-             x('DECLARE v_id NUMBER; BEGIN arlene_admin.pkg_luxestay_booking.create_booking(''City Hotel'', SYSDATE + 30, 1, 1, 1, 0, 0, 50, ''A'', ''Direct'', ''Direct'', ''Transient'', ''No Deposit'', ''BB'', v_id); END;'));
-    ELSE
-      DBMS_OUTPUT.PUT_LINE('A13 skipped: today is not a forbidden day (or the trigger is off), so the call would create a real booking.');
-    END IF;
-  END IF;
-
-  DBMS_OUTPUT.PUT_LINE('---------------------------------------------');
-  DBMS_OUTPUT.PUT_LINE('Tests passed: ' || v_pass || '   failed: ' || v_fail);
-END;
-/
-
-
-The output is :
-
-
-<img width="798" height="422" alt="image" src="https://github.com/user-attachments/assets/ceaa15a1-e056-4801-b078-2fb9990a9844" />
 
 
 ## Test sql Injection

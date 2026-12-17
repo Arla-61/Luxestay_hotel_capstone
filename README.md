@@ -2182,3 +2182,379 @@ The ouput:
 <img width="682" height="421" alt="image" src="https://github.com/user-attachments/assets/d3f36ea6-bb4a-4dfd-87e2-eca74b2b5654" />
 
 
+## Perfomance Using my TKPROF output
+
+## Firstly I Opened the test clock and mark the trace file using this codes:
+
+EXEC pkg_luxestay_clock.set_test_date(DATE '2026-12-19');
+ALTER SESSION SET TRACEFILE_IDENTIFIER = 'LUXE_ARLENE';
+
+## Secondly Trace create_booking I used codes bellow:
+
+ALTER SESSION SET EVENTS '10046 trace name context forever, level 12';
+
+DECLARE
+  v_id NUMBER;
+BEGIN
+  pkg_luxestay_booking.create_booking(
+    'City Hotel', DATE '2027-01-10', 2, 3, 2, 0, 0, 100,
+    'A', 'Direct', 'Direct', 'Transient', 'No Deposit', 'BB', v_id);
+  DBMS_OUTPUT.PUT_LINE('New booking: ' || v_id);
+END;
+/
+
+ALTER SESSION SET EVENTS '10046 trace name context off';
+
+## Thirdly race cancel_booking codes used:
+
+ALTER SESSION SET EVENTS '10046 trace name context forever, level 12';
+
+DECLARE
+  v_msg VARCHAR2(200);
+BEGIN
+  pkg_luxestay_booking.cancel_booking(<NEW_ID>, v_msg);
+  DBMS_OUTPUT.PUT_LINE(v_msg);
+END;
+/
+
+## 4th Stop the trace and clean up
+
+
+ALTER SESSION SET EVENTS '10046 trace name context off';
+ROLLBACK;
+EXEC pkg_luxestay_clock.clear_test_date;
+
+and after Find the trace file using this code:
+
+SELECT value FROM v$diag_info WHERE name = 'Default Trace File';
+
+This is the trace location as an output:
+
+C:\ORACLE_21C\diag\rdbms\orcl\orcl\trace\orcl_ora_16688_LUXE_ARLENE2.trc
+
+
+
+
+## SQL Trace and TKPROF: create_booking vs prc_adjust_adr
+
+## 1. some screenshot
+TKPROF OF CREATING BOOKING
+<img width="952" height="479" alt="image" src="https://github.com/user-attachments/assets/310b9da5-e88f-4b69-80d0-fd1f44436deb" />
+
+TKPROF OF UPDATE
+
+<img width="567" height="455" alt="TKPROF Update" src="https://github.com/user-attachments/assets/fcbabcff-ebad-41d1-b8d5-88fd41789e58" />
+
+
+## 2. Files in this folder
+
+| File | Description |
+|---|---|
+| `luxe_trace_create_adjust.trc` | Raw trace file produced by Oracle (copy of `..._LUXE_ARLENE4.trc`) |
+| `luxe_tkprof_create_adjust.txt` | TKPROF report: the readable version of the raw trace |
+| `README.md` | This document |
+
+## 3. How the trace was produced
+
+Run as `ARLENE_ADMIN` in a fresh session. The test clock is set to a Saturday, because the weekday rule (Phase VI triggers) blocks changes to bookings on working days.
+
+```sql
+SET SERVEROUTPUT ON
+EXEC pkg_luxestay_clock.set_test_date(DATE '2026-12-19');          -- a Saturday
+ALTER SESSION SET TRACEFILE_IDENTIFIER = 'LUXE_ARLENE4';
+ALTER SESSION SET EVENTS '10046 trace name context forever, level 12';
+
+DECLARE
+  v_id  NUMBER;
+  v_old NUMBER;
+  v_new NUMBER;
+BEGIN
+  -- Transaction 1
+  pkg_luxestay_booking.create_booking(
+    'City Hotel', DATE '2027-01-10', 2, 3, 2, 0, 0, 100,
+    'A', 'Direct', 'Direct', 'Transient', 'No Deposit', 'BB', v_id);
+  DBMS_OUTPUT.PUT_LINE('Created booking: ' || v_id);
+
+  -- Transaction 2
+  prc_adjust_adr(v_id, 10, v_old, v_new);
+  DBMS_OUTPUT.PUT_LINE('Price changed from ' || v_old || ' to ' || v_new);
+END;
+/
+
+ALTER SESSION SET EVENTS '10046 trace name context off';
+ROLLBACK;                                                          -- nothing is kept
+EXEC pkg_luxestay_clock.clear_test_date;
+
+SELECT value FROM v$diag_info WHERE name = 'Default Trace File';   -- path of the trace file
+```
+
+Output of the run:
+
+```
+Created booking: 119373
+Price changed from 100 to 90
+```
+
+The `ROLLBACK` at the end means the test booking is not kept in the database.
+
+The report was produced from the Windows command line:
+
+```
+tkprof luxe_trace_create_adjust.trc luxe_tkprof_create_adjust.txt sys=no sort=exeela
+```
+
+| Option | Meaning |
+|---|---|
+| `sys=no` | Leave out Oracle's own internal (SYS) statements |
+| `sort=exeela` | Sort the statements by elapsed time spent in execute |
+
+## 4. How to read a TKPROF block
+
+| Column | Meaning |
+|---|---|
+| `call` | The phase: **Parse** (prepare the statement), **Execute** (run it), **Fetch** (return rows to the caller) |
+| `count` | How many times the phase happened |
+| `cpu` / `elapsed` | Seconds of CPU and of wall-clock time |
+| `disk` | Blocks read from disk |
+| `query` | Blocks read in consistent mode (reading data) |
+| `current` | Blocks read in current mode (blocks that are being changed) |
+| `rows` | Rows processed |
+
+## 5. Results
+
+### 5.1 Transaction 1: `INSERT INTO BOOKING` (from `create_booking`)
+
+| call | count | cpu | elapsed | disk | query | current | rows |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Parse | 1 | 0.00 | 0.00 | 0 | 0 | 0 | 0 |
+| Execute | 1 | 0.00 | 0.01 | 0 | 1 | 43 | 1 |
+| Fetch | 0 | 0.00 | 0.00 | 0 | 0 | 0 | 0 |
+| **total** | **2** | **0.00** | **0.01** | **0** | **1** | **43** | **1** |
+
+- Plan: `LOAD TABLE CONVENTIONAL BOOKING` (a plain row insert), time = 14,881 µs
+- Misses in library cache during parse: 0
+- Wait event: `Disk file operations I/O`, 1 wait (0.00 s)
+- Recursive depth: 1 (the statement runs inside a PL/SQL package)
+
+### 5.2 Transaction 2: `UPDATE BOOKING SET ADR` (from `prc_adjust_adr`)
+
+| call | count | cpu | elapsed | disk | query | current | rows |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Parse | 1 | 0.00 | 0.00 | 0 | 0 | 0 | 0 |
+| Execute | 1 | 0.00 | 0.00 | 0 | 2 | 1 | 1 |
+| Fetch | 0 | 0.00 | 0.00 | 0 | 0 | 0 | 0 |
+| **total** | **2** | **0.00** | **0.00** | **0** | **2** | **1** | **1** |
+
+- Plan: `UPDATE BOOKING` using `INDEX UNIQUE SCAN PK_BOOKING`, time = 324 µs
+- Misses in library cache during parse: 1 and during execute: 1 (first run of this statement in the fresh session)
+- Recursive depth: 1 (the statement runs inside a stored procedure)
+
+Before the update, the procedure also locks the booking row with this statement:
+
+```sql
+SELECT B.ADR, RS.STATUS_NAME
+  FROM BOOKING B JOIN RESERVATION_STATUS RS ON RS.STATUS_ID = B.STATUS_ID
+ WHERE B.BOOKING_ID = :B1
+   FOR UPDATE OF B.ADR
+```
+
+Its plan line shows 5 consistent reads (`cr=5`) and 43 µs.
+
+## 6. Comparison
+
+| Measure | Transaction 1: `INSERT INTO BOOKING` | Transaction 2: `UPDATE BOOKING SET ADR` |
+|---|---|---|
+| Parse / Execute / Fetch (count) | 1 / 1 / 0 | 1 / 1 / 0 |
+| Rows processed | 1 | 1 |
+| `query` (consistent reads) | 1 | 2 |
+| `current` (blocks changed) | **43** | **1** |
+| CPU | 0.00 s | 0.00 s |
+| Elapsed (call table) | 0.01 s | 0.00 s |
+| Time in the plan line | **14,881 µs** | **324 µs** |
+| Access path | `LOAD TABLE CONVENTIONAL` | `INDEX UNIQUE SCAN PK_BOOKING` |
+| Wait events | 1 × `Disk file operations I/O` | none |
+| Library cache miss at parse | 0 | 1 |
+
+## 7. What the numbers show
+
+1. **Parse, execute and fetch counts are the same.** Each statement is parsed once and executed once, and neither fetches rows (Fetch = 0), because an INSERT and an UPDATE return nothing to the caller. The difference between the two transactions is therefore not in the counts but in the work done inside the execute step.
+2. **An insert changes far more blocks than an update.** The INSERT changed **43** blocks in current mode, and the UPDATE changed **1**. A new booking row is written to the table, and an entry must be added to every index on `booking` (the primary key plus 16 secondary indexes created in Phase IV), with undo recorded for each. The UPDATE changes only the `adr` column, and `adr` is not part of any index, so only the table block is touched.
+3. **The insert took longer.** Time in the plan line was about 14.9 ms for the INSERT and about 0.3 ms for the UPDATE. Part of the insert time is the single `Disk file operations I/O` wait, which comes from running in a **fresh** session (first use of the table and index blocks). An earlier, warm run of the same insert took about 2.6 ms, so 14.9 ms should be read as a first-run cost and not as the normal cost.
+4. **The update uses the primary key.** `INDEX UNIQUE SCAN PK_BOOKING` finds the one booking with 2 consistent reads. No full table scan is needed, and the cost does not grow when the table grows.
+5. **Bind variables are used.** The SQL text contains `:B1`, `:B2` and so on instead of literal values. Oracle can therefore reuse the parsed statement for every booking, which reduces parsing work and also protects against SQL injection (see the Phase VI SQL injection demo).
+6. **Row locking is explicit.** `prc_adjust_adr` locks the booking with `SELECT ... FOR UPDATE OF B.ADR` before changing it, so two users cannot change the same price at the same time. The locking select is cheap (43 µs).
+7. **The trade-off of the indexes.** The Phase IV indexes make reports and joins fast, but they make every insert more expensive. For a booking system that is read much more often than it is written, this trade-off is acceptable. A bulk load would need a different approach (load first, create indexes afterwards, as was done for the staging load).
+
+## 8. Notes and limitations
+
+- Only one execution of each statement was traced, so the timings are indicative, not an average. CPU and elapsed values below 0.01 s show as `0.00`, which is why the plan-line times (in microseconds) are given as well.
+- The numbers depend on the laptop, the cache state and the session. Another run gives slightly different timings, and the first run in a session is usually the slowest.
+- `create_booking` also inserts three rows into `booking_occupancy` (adult, child and baby counts). That statement is in the report but is not part of the comparison above.
+- A first attempt to trace `cancel_booking` as the second transaction did not record the cancel statements in the trace, so `prc_adjust_adr` was used instead. This is why the earlier trace attempts are not kept in this folder.
+- No real data was changed: the test clock was set to a Saturday so the weekday rule allowed the change, and the transaction was rolled back afterwards.
+- No passwords or connection secrets are stored in these files.
+
+# Phrase VII: Innovation: LuxeStay VIP & Loyalty Desk
+
+| | |
+|---|---|
+| **Student** | NSENGIYUMVA CYUZUZO Arlene |
+| **Student ID** | 20252SEN280 |
+| **Group** | mon |
+| **Project** | LuxeStay Hotel (Hotel Bookings) |
+| **PDB** | `MON_20252SEN280_ARLENE_LUXE_DB` |
+| **Innovation option** | VIP Guest Recognition and Loyalty Rewards (named in the Phase 0 proposal), built as a **user interface** plus an **analytics dashboard** |
+
+## 1. What it does
+
+A web application in the browser, connected live to the Oracle PDB. People use it instead of SQL Developer.
+
+| Screen | Who sees it | What it does |
+|---|---|---|
+| **VIP & Loyalty** | employee and viewer | KPIs, bookings per membership tier (Bronze, Silver, Gold, Platinum), tiers per hotel, the list of guests to recognise first, filters by hotel, tier and status, and a CSV download |
+| **Booking desk** | employee only | Creates and cancels bookings **by calling the PL/SQL package** `pkg_luxestay_booking`, shows today's rule status (`fn_day_status`), and checks a membership level (`fn_loyalty_tier`) |
+| **Audit and rules** | viewer only | Denied and allowed attempts per user per day, the last 50 audit rows, and the public holidays of the next month |
+
+How the proposal's innovation is covered:
+
+| Proposal wording | Delivered by |
+|---|---|
+| Recognizes returning guests | `is_repeated_guest` and `previous_bookings_not_canceled` from the data, shown in the guest list |
+| Assigns membership levels | `fn_loyalty_tier` (Phase V): 2 earlier stays Silver, 5 Gold, 10 Platinum |
+| Calculates loyalty points | `fn_loyalty_points` (new): 1 point per 10 of stay value, 0 for canceled bookings |
+| Manages reward redemption | **Future work** (see section 9): the dataset has no guest identity or reward tables yet |
+
+## 2. Tool and versions
+
+| Item | Version |
+|---|---|
+| Python | 3.10 or newer |
+| Streamlit | 1.52 or newer (tested with 1.68) |
+| python-oracledb (thin mode, no Oracle Client needed) | 2.0 or newer (tested with 26.2) |
+| pandas | 2.0 or newer |
+| Database | Oracle 21c EE, PDB `MON_20252SEN280_ARLENE_LUXE_DB` |
+
+Why Streamlit: it needs no server setup, the screens are simple to use, it is written in Python, and it connects to Oracle in a few lines.
+
+## 3. Files in this folder
+
+| File | Purpose |
+|---|---|
+| `01_innovation_objects.sql` | Creates `fn_loyalty_points`, the views `vw_vip_loyalty`, `vw_audit_summary`, `vw_audit_recent`, and the grants. Run as `ARLENE_ADMIN` |
+| `02_test_innovation_objects.sql` | Tests of the function and the view. Every line must say PASS |
+| `app.py` | The Streamlit application |
+| `requirements.txt` | Python packages |
+| `.streamlit/config.toml` | Colours of the app |
+| `.gitignore` | Keeps `.venv`, `.env` and secrets out of GitHub |
+| `screenshots/` | Evidence that the tool works on the PDB (see section 7) |
+
+## 4. How to connect it to the PDB and run it
+
+Nothing below contains a real password. Use `<your_password>` as the placeholder.
+
+**Step 1: database objects (once).** In SQL Developer, connected as `ARLENE_ADMIN`, run the Phase VI script `plsql/triggers/10_security_roles_users.sql` first if the roles and users do not exist yet, then:
+
+```sql
+@innovation/01_innovation_objects.sql
+@innovation/02_test_innovation_objects.sql
+```
+
+**Step 2: install Python packages (once).** Open a Command Prompt in the `innovation` folder:
+
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+**Step 3: start the app.**
+
+```
+streamlit run app.py
+```
+
+The browser opens `http://localhost:8501`.
+
+**Step 4: sign in** with an Oracle user and its password, for example `luxe_employee` / `<your_password>`.
+
+The connection string defaults to `localhost:1521/mon_20252sen280_arlene_luxe_db`. If your listener is different, set it before starting:
+
+```
+set LUXE_DSN=localhost:1521/<your_service_name>
+```
+
+## 5. Security
+
+| Question | Answer |
+|---|---|
+| Where is the password? | Nowhere in the code or the repository. The person types it on the sign-in screen, and it is used only to open the session. |
+| Which database user does the app use? | The one who signs in. The app never uses `ARLENE_ADMIN` or `SYS`. |
+| Who decides what a user can do? | The database (roles from Phase VI), not the app. `luxe_nobody` can connect to Oracle but the app refuses it because it has neither role. |
+| Can the app bypass the PL/SQL rules? | No. The booking desk only **calls** `pkg_luxestay_booking.create_booking` and `cancel_booking`. The employee has no `INSERT`, `UPDATE` or `DELETE` right on any table, so the app could not write to a table even if it tried. |
+| Does the weekday and holiday rule still apply? | Yes. On a weekday the app shows `DENIED: INSERT on BOOKING is not allowed on a weekday...`, the transaction is rolled back, and the denied attempt is still saved in `audit_log` (autonomous transaction). |
+| Can a user read the audit log table? | No. The viewer reads only two read-only views (`vw_audit_summary`, `vw_audit_recent`). The table `AUDIT_LOG` stays readable by the owner only. |
+| SQL injection | Every value is sent as a **bind variable** (`:h0`, `:t0`, `:id`, `:n`). The only name placed in SQL text is the schema, and it is checked against the pattern `[A-Z][A-Z0-9_$#]{0,29}` first. |
+| Test clock | `pkg_luxestay_clock` is not granted to any app user, so nobody can fake the date through the app. |
+
+## 6. Live demonstration script (about 3 minutes)
+
+| Step | Action | What the audience sees |
+|---:|---|---|
+| 1 | Sign in as `luxe_viewer` | Two screens only: VIP & Loyalty and Audit and rules |
+| 2 | Open **VIP & Loyalty**, filter by hotel and by Gold and Platinum | Charts and the guest list change |
+| 3 | Sign out, sign in as `luxe_employee` | The Booking desk appears; today's status says weekday |
+| 4 | Create a booking | Red message `DENIED: INSERT on BOOKING is not allowed on a weekday...` |
+| 5 | Sign out, sign in as `luxe_viewer`, open **Audit and rules** | The new DENIED row is in the last 50 attempts |
+| 6 | Sign in as `luxe_nobody` | The app refuses: no right to use this application |
+| 7 | Only on a Saturday or Sunday: create a booking | `Booking <number> was created` with its tier and points |
+
+The allowed path can only run on a Saturday or a Sunday, because that is the business rule. The Phase VI test clock proves it for other days (it works in the owner's SQL Developer session only, by design).
+
+## 7. Screenshots to add to `screenshots/`
+
+## 7.1 objects_created
+<img width="550" height="384" alt="Objects are valid" src="https://github.com/user-attachments/assets/1ebf7e98-3c50-41ee-853e-ff869c5bbbc2" />
+
+## 7.2 test_innovation_objects
+
+<img width="550" height="401" alt="Test innovation successful" src="https://github.com/user-attachments/assets/4eaf86ba-7322-40c6-9ff2-bc9ee5b3a760" />
+
+## 7.3 The sign-in screen
+
+<img width="490" height="470" alt="luxe_viewer Signing in" src="https://github.com/user-attachments/assets/af829a12-10b4-491f-9ac3-7cc98ef7f058" />
+
+## 7.4 Dasboard
+
+<img width="960" height="509" alt="image" src="https://github.com/user-attachments/assets/9fb8e2b0-69cd-402a-b925-172355a2961c" />
+
+
+## 7.5 denied_booking
+
+<img width="956" height="506" alt="Denial to book in weekdays" src="https://github.com/user-attachments/assets/ddfa3b5a-fc68-4afe-8061-77304192b410" />
+## Also changed the dashboard
+
+<img width="956" height="508" alt="Increase of nbr due to denial" src="https://github.com/user-attachments/assets/95344da6-a5af-49e1-86c0-5ab278671cd4" />
+
+
+
+## 7.6 audit_screen
+
+<img width="960" height="508" alt="Viewer Audit" src="https://github.com/user-attachments/assets/a3d7a171-d805-4973-a252-755bbef7cbe2" />
+
+## 7.7 nobody_refused
+
+<img width="491" height="509" alt="Proof of security Nobody has no right" src="https://github.com/user-attachments/assets/a930e0c6-8a0e-421e-a64a-edbc2d2f965e" />
+
+
+
+## 8. Limits of this version
+
+- The Kaggle data has no guest identity, so recognition is based on each booking's earlier-stay count, not on a guest account.
+- The points rule (1 point per 10 of stay value) is a design choice made for this project.
+- The booking desk creates and cancels bookings. Check-in and price adjustment stay available in SQL Developer.
+
+## 9. Future work
+
+- Add the guest, loyalty account, membership tier and reward tables from the proposal, and a `redeem_reward` procedure that the app calls.
+- Send an email to the manager when a guest becomes Gold or Platinum (`DBMS_SCHEDULER` and `UTL_MAIL`).
+- Put the app behind HTTPS with a connection pool for several users.

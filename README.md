@@ -1867,12 +1867,16 @@ The output where:
 Roles used:
 <img width="575" height="410" alt="image" src="https://github.com/user-attachments/assets/ac1a4ace-a2bc-425d-a637-dc52e5ea7b09" />
 
+
 Grantee and Granted roles:
 <img width="574" height="416" alt="image" src="https://github.com/user-attachments/assets/c242f320-9d4f-47c1-afc4-95eca7f7aca7" />
 
 
+
 Grantee and privilege:
 <img width="572" height="416" alt="image" src="https://github.com/user-attachments/assets/fa518601-19a9-43cf-b217-d2abdafb8d66" />
+
+
 
 Grantee and object grants:
 <img width="574" height="416" alt="Grantee and granted roles" src="https://github.com/user-attachments/assets/808e7c81-f6d7-4271-be1f-eda4faf6b2d7" />
@@ -1994,12 +1998,16 @@ On LUXE_EMPLOYEE_CONNECTION
 
 
 
+
 ON LUXE_VIEWER_CONNECTION
 
 <img width="766" height="332" alt="image" src="https://github.com/user-attachments/assets/2d21afc9-d4e0-460b-b6a5-7ed61afa0971" />
 
 <img width="758" height="493" alt="image" src="https://github.com/user-attachments/assets/6154e8ce-2dc3-45a0-867e-0706d4979718" />
 <img width="763" height="510" alt="image" src="https://github.com/user-attachments/assets/4cb94f6e-d029-454a-bc03-91e75c71fdc6" />
+
+
+
 
 ON LUXE_NOBODY_CONNECTION
 
@@ -2546,14 +2554,52 @@ The allowed path can only run on a Saturday or a Sunday, because that is the bus
 <img width="491" height="509" alt="Proof of security Nobody has no right" src="https://github.com/user-attachments/assets/a930e0c6-8a0e-421e-a64a-edbc2d2f965e" />
 
 
+## 8. Data pipeline
 
-## 8. Limits of this version
+The data pipeline shows the path of the data from the original Kaggle file to the final results that the manager sees. Each stage takes the output of the stage before it.
+
+Here is my Data Pipeline:
+
+[Data_pipeline_LuxeStay.pdf](https://github.com/user-attachments/files/36476254/Data_pipeline_LuxeStay.pdf)
+
+### In one sentence
+
+Raw hotel booking data is checked, cleaned, loaded into a well-designed Oracle database, protected by PL/SQL rules, and then shown to staff and managers in a simple web application.
+
+### The 8 stages
+
+| # | Stage | What happens | Result |
+|---:|---|---|---|
+| 1 | **Data source** | The Hotel Bookings dataset is taken from Kaggle. | 119,390 rows |
+| 2 | **Quality and design** | The data is checked, then a sample is chosen. The tables are designed in 3NF so that nothing is repeated. | 1,000-row sample, ERD |
+| 3 | **Database** | The Oracle 21c pluggable database is created with its own tablespaces for data, indexes and temporary work. | One PDB, 3 tablespaces |
+| 4 | **Cleaning and loading** | The sample is loaded into a staging table first. Duplicates are removed, then the clean data is moved into the real tables. | 30 duplicates removed, 970 bookings, 2,910 occupancy rows |
+| 5 | **Business logic** | PL/SQL functions, procedures and a package do the work: create, cancel and check in a booking, and calculate cost and loyalty tier. | Package `pkg_luxestay_booking` |
+| 6 | **Rules, security and audit** | Triggers block changes on weekdays and holidays. Roles control who can do what. Every attempt, allowed or denied, is saved in the audit log. | Rules enforced, attempts recorded |
+| 7 | **Innovation** | A web application connects to the live database. It shows VIP guests and loyalty points and lets staff create bookings through the PL/SQL package. | VIP and Loyalty Desk |
+| 8 | **Final results** | Managers see booking tiers, loyalty points and the audit of denied and allowed attempts. | Dashboard and audit screen |
+
+### Why the pipeline is designed this way
+
+- **Staging first:** raw data never goes straight into the real tables. It is cleaned in a staging table, so bad rows cannot damage the final data.
+- **Rules inside the database:** the weekday and holiday rule is written in PL/SQL and triggers, not in the application. Nobody can skip it, including the web application.
+- **Everything is recorded:** the audit log keeps the user, date, table, operation and result of each attempt, even when it is denied.
+- **Same source for every user:** the dashboard reads from views on the real tables, so the numbers always match the database.
+
+### What the pipeline produces
+
+- A clean and consistent database of 970 bookings and 2,910 occupancy rows.
+- A booking process that follows the business rules every time.
+- A full audit trail of allowed and denied attempts.
+- A simple screen where staff recognise VIP guests and reward loyal guests.
+
+## 9. Limits of this version
 
 - The Kaggle data has no guest identity, so recognition is based on each booking's earlier-stay count, not on a guest account.
 - The points rule (1 point per 10 of stay value) is a design choice made for this project.
 - The booking desk creates and cancels bookings. Check-in and price adjustment stay available in SQL Developer.
 
-## 9. Future work
+## 10. Future work
 
 - Add the guest, loyalty account, membership tier and reward tables from the proposal, and a `redeem_reward` procedure that the app calls.
 - Send an email to the manager when a guest becomes Gold or Platinum (`DBMS_SCHEDULER` and `UTL_MAIL`).
